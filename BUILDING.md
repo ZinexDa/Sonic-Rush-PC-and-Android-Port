@@ -10,9 +10,17 @@ If you have a verified European ASCP revision 0 cartridge dump, use Python 3 bef
 python platform/launcher/tools/prepare-icon.py "D:/games/Sonic Rush.nds"
 ```
 
-The script checks the ROM and converts the 32×32 DS banner to a multi-resolution Windows ICO, an Android legacy icon and an adaptive icon. The same icon appears in the first-launch menu. The generated files are ignored by Git. The ROM is read only.
+The script checks the ROM and converts the 32×32 DS banner to a multi-resolution Windows ICO, an Android legacy icon and an adaptive icon. The generated files are ignored by Git. The ROM is read only.
 
-The initial screen uses original artwork in `platform/launcher/web/intro`. Run `node platform/launcher/tools/intro.mjs` with Node 22.2 or newer to regenerate these nine images. After import both launchers use `platform/importer/launcher_art.c` to read menu sprites directly from `data.pak` and the bitmap font from `menus/font8.bin`. The Windows launcher calls the packaged importer in the selected folder. Android uses the same code through JNI.
+## First-launch artwork
+
+To include the original menu before the first import, run this command with Node 22.2 or newer and an already converted ASCP game folder **before building either launcher**.
+
+```powershell
+node platform/launcher/tools/prepare-art.mjs "D:/path/to/disc" platform/launcher/web/launcher
+```
+
+The exporter writes eleven PNGs and one font to the shared launcher directory. Tauri embeds them in the Windows executable and Gradle bundles them in the APK. Keep generated files out of Git. Builds without this export use the fallback in `platform/launcher/web/intro` until import. After import both launchers can read menu sprites from `data.pak` and the bitmap font from `menus/font8.bin` through `platform/importer/launcher_art.c`.
 
 ## Windows x64
 
@@ -67,10 +75,12 @@ $apk = 'platform/android/app/build/outputs/apk/release/app-release-unsigned.apk'
 
 ## Package a release
 
-Build from a fresh checkout. Git ignores local art exports, but Tauri embeds its frontend directory and Gradle copies local launcher resources. Run the optional DS icon export **only** if you intend to include the banner. The launchers load menu backgrounds and the logo from the player's imported data. The separate `launcher_art` target exports extra images and a font for private development and is unnecessary for release builds.
+Start with a fresh checkout. To reproduce the first-launch menu in the Windows and Android releases, export the artwork as described above, build both launchers, sign the APK and use the following command.
 
 ```powershell
-python tools/package_release.py --apk build/signed.apk
+python tools/package_release.py --apk build/signed.apk --launcher-art
 ```
+
+The flag checks the reference export, its embedded paths in the Windows launcher and the exact files inside the APK. For a build without the menu export, omit the flag. To check both menu states with an imported game folder, run `node platform/launcher/tests/controller.mjs --with-art "D:/path/to/disc" build/pc/srdc_import_cli.exe`.
 
 The script stages the two packages and `SHA256SUMS.txt` in `build/release`. It expects SDL2 and zlib license files under `C:/msys64/ucrt64/share/licenses`. Use `--licenses` to select another location. The Windows package uses a fixed list of executables and data files. Keep Cargo and the Windows build cache available. The packager reads the locked runtime dependencies offline to generate `licenses/ThirdPartyNotices.txt`. The Android build includes its library notices under `assets/licenses/`. The APK is checked and copied without changes. Verify the certificate against a trusted previous build and test both packages on clean installs before publishing. Keep the whole build tree, personal saves, logs and ROMs out of source distributions.

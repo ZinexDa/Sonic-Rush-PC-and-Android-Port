@@ -1,19 +1,19 @@
-// node tests/controller.mjs [path-to-Chrome]
+// node tests/controller.mjs [path-to-Chrome] [--with-art <disc> <srdc_import_cli>]
 // Headless integration with real launcher markup and stub Tauri commands.
 // An isolated profile and synthetic state keep the user's files untouched.
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 
-function fixture(fallback) {
+function fixture(fallback, art) {
   const defaultKeys = [[80,4,0],[79,7,0],[82,26,0],[81,22,0],[29,44,13],
     [27,225,14],[6,15,0],[25,12,0],[40,0,0],[20,24,0],[8,18,0]];
   const snapshot = {
     defaultKeys, gameOptions: {keys: defaultKeys, music: 100, sfx: 100},
-    ready: true, running: false, noMods: false, currentSave: {status:'ready'},
+    ready: false, running: false, noMods: false, currentSave: {status:'ready'},
     backupSave: {status:'ready'}, mods: ['one', 'two', 'three'].map(id => ({
       id, name:id, folder:id, managed:true, enabled:true, files:2
     }))
@@ -34,6 +34,12 @@ function fixture(fallback) {
         inputs.push(args.enabled);
         return !fallback;
       }
+      if (command === 'import_rom') {
+        snapshot.ready = true;
+        snapshot.disc = 'imported';
+      }
+      if (command === 'menu_backgrounds')
+        return art && Uint8Array.from(atob(art), c => c.charCodeAt(0));
       if (command === 'pick_save') return 'safe.sav';
       if (command === 'import_save' && args.confirm) throw Error('Wrong default!');
       if (command === 'set_no_mods') snapshot.noMods = args.noMods;
@@ -60,6 +66,30 @@ function fixture(fallback) {
   async function test() {
     await wait(20);
     check(key()==='play','initial focus');
+    check(document.activeElement.innerText==='IMPORT .NDS' && !log.includes('menu_backgrounds'),
+      'first launch should not require a disc');
+    const style = selector => getComputedStyle(document.querySelector(selector));
+    if (art) {
+      check(style('.intro').display==='none' && style('.logo').display!=='none' &&
+        document.querySelector('.logo img').naturalWidth===256,'first-run game logo');
+      check(style('.portrait').backgroundImage.includes('mnu_titl_bg01_a.png') &&
+        style('.stage').backgroundImage.includes('mnu_titl_bg01_b.png'),'first-run menu backgrounds');
+      check(style('.plaque').backgroundImage.includes('launcher/menu.png') &&
+        style('.choice.selected').backgroundImage.includes('launcher/button_active.png') &&
+        style('.choice:not(.selected)').backgroundImage.includes('launcher/button.png') &&
+        getComputedStyle(document.activeElement,'::before').backgroundImage.includes('launcher/focus.png'),
+        'first-run menu buttons');
+    }
+    document.activeElement.click();
+    await wait(20);
+    check(key()==='play' && document.activeElement.innerText==='PLAY','first import');
+    if (art) {
+      check(log.includes('menu_backgrounds') && document.body.classList.contains('imported') &&
+        style('.portrait').backgroundImage.includes('data:image/png') &&
+        document.querySelector('.logo img').src.startsWith('data:image/png'), 'imported backgrounds');
+      check(style('.choice.selected').backgroundImage.includes('data:image/png') &&
+        document.querySelector('.latin canvas'),'imported menu buttons and glyphs');
+    }
     if (fallback) {
       const raw = mask => {
         web = {mapping:'standard',connected:true,index:0,id:'test',
@@ -148,14 +178,33 @@ function fixture(fallback) {
   });
 }
 
-const browser = process.argv[2] || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const args = process.argv.slice(2);
+const browser = args[0] && args[0] !== '--with-art' ? args.shift() :
+  'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const web = new URL('../web/',import.meta.url);
 const html = readFileSync(new URL('index.html',web),'utf8');
+let art = null;
+if (args.length) {
+  const [flag, disc, importer] = args;
+  assert(flag === '--with-art' && disc && importer, 'Expected --with-art <disc> <srdc_import_cli>');
+  const backgrounds = ['mnu_titl_bg01_a','mnu_titl_bg03_a','mnu_titl_bg01_b','title_logo_eng'];
+  for (const name of [...backgrounds,'menu','back','plaque','focus','button','button_active']) {
+    const png = readFileSync(new URL('launcher/' + name + '.png',web));
+    assert.equal(png.readUInt32BE(0),0x89504e47,name);
+  }
+  assert(readFileSync(new URL('launcher/font8.ttf',web)).length > 0);
+  const plates = spawnSync(resolve(importer),['launcher-art'],{cwd:disc,windowsHide:true,timeout:15000});
+  assert.ifError(plates.error);
+  assert.equal(plates.status,0);
+  assert.equal(plates.stdout.length,82624);
+  art = Buffer.concat([...backgrounds.map(name =>
+    readFileSync(join(disc,'menus/bg',name+'.mnbg'))), plates.stdout]).toString('base64');
+}
 for(const mode of [false,true]) {
   const tmp = mkdtempSync(join(tmpdir(),'rush-pad-'));
   try {
     const page = join(tmp,'index.html');
-    const script = '<head><base href="'+web.href+'"><script>('+fixture+')('+mode+')</script>';
+    const script = '<head><base href="'+web.href+'"><script>('+fixture+')('+mode+','+JSON.stringify(art)+')</script>';
     writeFileSync(page,html.replace('<head>',()=>script));
     const run = spawnSync(browser,['--headless','--disable-gpu','--no-first-run',
       '--disable-background-networking','--disable-extensions','--disable-sync',
@@ -165,6 +214,7 @@ for(const mode of [false,true]) {
     assert.equal(run.status,0,run.stderr.slice(-250));
     const result=run.stdout.match(/data-test="([^"]*)"/)?.[1];
     assert.equal(result,'ok',result||run.stderr.slice(-250));
+    if (art) console.log('PASS first launch and imported menu art');
     console.log('PASS',mode?'Web Gamepad API':'SDL events, focus and launcher navigation');
   } finally {
     rmSync(tmp,{recursive:true,force:true,maxRetries:3});

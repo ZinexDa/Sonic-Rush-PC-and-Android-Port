@@ -23,7 +23,7 @@ Download the package for your device from [Releases](https://github.com/ZinexDa/
 
 1. Choose **Import .NDS** and select the file. Leave the launcher open while it converts the data locally. The first import can take several minutes.
 2. If you already have a converted `disc` directory, use **Game Data → Select Folder** instead. Select the directory containing `data.pak`, `player` and `music`.
-3. Choose **Play**. After import, the launcher reads the portraits, logo, menu buttons, selection frame and pixel font from your game data. Existing converted folders work without a new import.
+3. Choose **Play**. Both release packages include the original menu artwork and font from the first launch. Importing your game unlocks **Play**. Existing converted folders work without a new import.
 
 **Upgrading from a development APK?** Export your save before uninstalling. Android may require you to remove a debug build before installing a release signed with a different key. Uninstalling removes the app's private saves and imported data. Keep your exported save and ROM outside the app's folders.
 
