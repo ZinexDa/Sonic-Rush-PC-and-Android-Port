@@ -84,6 +84,23 @@ class ModManager(unittest.TestCase):
         self.cli("remove", "one")
         self.assertEqual((source / "disc/ui/example.bin").read_bytes(), b"changed")
 
+    def test_import_installed_folder(self):
+        files = package("sample", b"model")
+        files[".sr-installed"] = b"old-id"
+        source = folder(self.base / "source", files)
+        self.cli("install", source)
+        installed = self.mods / "sample"
+        self.assertEqual((installed / ".sr-installed").read_bytes(), b"sample")
+        self.cli("enable", "sample")
+        self.cli("install", installed, ok=False)
+        self.assertEqual(self.resolved(), b"model")
+        self.cli("remove", "sample")
+        self.assertEqual((source / ".sr-installed").read_bytes(), b"old-id")
+        self.assertFalse(installed.exists())
+
+        (source / "disc/ui/.sr-installed").write_bytes(b"nested")
+        self.cli("install", source, ok=False)
+
     def test_manual_folder_and_invalid_input(self):
         manual = folder(self.mods / "Вручную", package("manual", b"original"))
         self.cli("enable", "manual")
@@ -140,7 +157,7 @@ class ModManager(unittest.TestCase):
         for extra in ("../../escaped.bin", "disc/ui/NUL.txt", "disc/ui/a:stream",
                       "disc/ui/file. ", "disc/ui/" + "a" * 512, "disc/ui/EXAMPLE.bin",
                       "disc/" + "a/" * 32 + "b", "disc/ui/code.dll", "disc/sonicrush.sav",
-                      "disc/player/physics.bin", link, "crc", "truncated"):
+                      "disc/player/physics.bin", ".sr-installed", link, "crc", "truncated"):
             with self.subTest(extra=extra):
                 with zipfile.ZipFile(archive, "w") as z:
                     for name, data in package("broken", b"test-crc").items():

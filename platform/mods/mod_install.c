@@ -112,7 +112,7 @@ int sr_mods_install(const char *root, const char *source, char id[64], char *err
     for (size_t i = 0; i < mods->count; i++) {
         SrModInfo *m = &mods->list[i];
         if (!strcmp(m->id, info.id)) {
-            mod_error(err, cap, m->folder[0] ? "Id already installed: %s" :
+            mod_error(err, cap, m->folder[0] ? "This mod is already installed (%s). Check the Mods list." :
                       "Remove missing Id from enabled.txt first: %s", info.id);
             goto done;
         }

@@ -188,7 +188,8 @@ static int visit(const char *name, void *arg) {
     size_t n = strlen(w->rel);
     if (n + strlen(name) + (n != 0) >= sizeof(w->rel))
         return ISSUE("Too many entries or path too long");
-    if ((n || strcmp(name, MOD_MARKER)) && ++w->entries > MOD_MAX_ENTRIES)
+    int marker = !n && !strcmp(name, MOD_MARKER);
+    if (!marker && ++w->entries > MOD_MAX_ENTRIES)
         return ISSUE("Too many package entries");
     if (n) w->rel[n] = '/';
     strcpy(w->rel + n + (n != 0), name);
@@ -197,6 +198,12 @@ static int visit(const char *name, void *arg) {
         return ISSUE("Invalid package path");
     size_t bytes = 0;
     int type = sr_mod_stat(path, &bytes);
+    /* Folder installs copy into a fresh stage and write their own marker.
+     * Never copy the source marker or accept one supplied by a ZIP. */
+    if (marker && type == 1 && (w->dest || info->managed)) {
+        w->rel[0] = 0;
+        return 0;
+    }
     if (type == 2) {
         if (!n && strcmp(name, "disc")) return ISSUE("Unexpected directory: %.100s (expected disc/)", name);
         if ((w->dest && sr_mod_mkdir(dest)) || sr_mod_list(path, visit, w)) return -1;
@@ -205,7 +212,7 @@ static int visit(const char *name, void *arg) {
             static const char *const extras[] = { ".txt", ".md", ".png", ".jpg", ".jpeg", NULL };
             const char *ext = strrchr(name, '.');
             if (strcmp(name, "mod.ini") && strcmp(name, "LICENSE") && strcmp(name, ".DS_Store") &&
-                !(info->managed && !strcmp(name, MOD_MARKER)) && !(ext && in_list(ext, extras)))
+                !(ext && in_list(ext, extras)))
                 return ISSUE("Unexpected package file: %.100s", name);
         } else if (strcmp(name, ".DS_Store")) {
             const char *key = w->rel + 5; /* disc/ */
@@ -213,7 +220,6 @@ static int visit(const char *name, void *arg) {
             if (add_resource(w->mods, w->owner, path, key)) return ISSUE("Resource index limit reached");
             info->files++;
         }
-        if (!n && !strcmp(name, MOD_MARKER)) bytes = 0;
         int ok = bytes <= MOD_MAX_FILE && (w->bytes += bytes) <= MOD_MAX_TOTAL;
         if (n && !mod_casecmp(w->rel, "disc/player/trig.bin")) ok &= bytes == 16642;
         if (n && !mod_casecmp(w->rel, "disc/player/physics.bin")) ok &= bytes == 96;

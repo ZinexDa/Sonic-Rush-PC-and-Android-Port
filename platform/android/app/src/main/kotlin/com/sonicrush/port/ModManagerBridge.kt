@@ -111,7 +111,7 @@ object ModManagerBridge {
 
         // Query directly so provider failures cannot silently turn into a partial installation.
         // Release the provider's cursor before opening streams or querying nested directories.
-        private fun children(id: String): List<Child> {
+        private fun children(id: String, root: Boolean): List<Child> {
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(uri, id)
             val cols = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
             val result = resolver.query(children, cols, null, null, null)
@@ -120,13 +120,16 @@ object ModManagerBridge {
             result.use { cursor ->
                 val indices = cols.map { cursor.getColumnIndexOrThrow(it) }
                 while (cursor.moveToNext()) {
-                    if (++entries > MAX_ENTRIES) throw IOException("Too many mod files")
                     val childId = cursor.getString(indices[0]) ?: throw IOException("Missing document ID")
                     val name = cursor.getString(indices[1]) ?: throw IOException("Missing document name")
+                    val isDirectory = cursor.getString(indices[2]) == Document.MIME_TYPE_DIR
+                    // Do not open or count another installation's marker in the SAF copy.
+                    if (root && !isDirectory && name == ".sr-installed") continue
+                    if (++entries > MAX_ENTRIES) throw IOException("Too many mod files")
                     if (name.isEmpty() || name == "." || name == ".." || '/' in name ||
                         '\\' in name || '\u0000' in name || name.length > 255
                     ) throw IOException("Invalid document name")
-                    items.add(Child(childId, name, cursor.getString(indices[2]) == Document.MIME_TYPE_DIR))
+                    items.add(Child(childId, name, isDirectory))
                 }
                 if (cursor.extras.getBoolean(DocumentsContract.EXTRA_LOADING) ||
                     cursor.extras.getCharSequence(DocumentsContract.EXTRA_ERROR) != null
@@ -137,7 +140,7 @@ object ModManagerBridge {
 
         fun copyTree(id: String, dest: File, depth: Int = 0, prefixBytes: Int = 0) {
             if (depth >= 32) throw IOException("Mod folder nesting too deep")
-            for (child in children(id)) {
+            for (child in children(id, root = depth == 0)) {
                 val length = child.name.encodeToByteArray().size
                 if (length > 255 || prefixBytes + length >= 512) throw IOException("Mod path too long")
                 val target = File(dest, child.name)
