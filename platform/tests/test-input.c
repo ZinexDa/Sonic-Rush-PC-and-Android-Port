@@ -114,6 +114,58 @@ static void check_keyboard(void) {
     puts("PASS 11 keyboard actions, alternate slots, triggers, invalid layouts and fallback");
 }
 
+static void check_gamepad(SDL_Joystick *joy) {
+    InputState in = {0};
+    const char *layout = "2,3,6,4,1,0,5,4,5";
+    CHECK(configure_gamepad(layout));
+    const struct { int source; uint32_t action; } mapped[] = {
+        { SDL_CONTROLLER_BUTTON_A, IN_BOOST }, { SDL_CONTROLLER_BUTTON_B, IN_ALT },
+        { SDL_CONTROLLER_BUTTON_X, IN_START }, { SDL_CONTROLLER_BUTTON_Y, IN_L },
+        { SDL_CONTROLLER_BUTTON_LEFTSHOULDER, IN_TRICK },
+        { SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, IN_JUMP },
+        { SDL_CONTROLLER_BUTTON_START, IN_R },
+        { SDL_CONTROLLER_BUTTON_DPAD_UP, IN_UP }
+    };
+    for (size_t i = 0; i < SDL_arraysize(mapped); ++i) {
+        button(joy, mapped[i].source, 1);
+        input_poll(&in);
+        CHECK(in.pressed == mapped[i].action);
+        CHECK(in.lt == (mapped[i].action == IN_L ? 255 : 0));
+        CHECK(in.rt == (mapped[i].action == IN_R ? 255 : 0));
+        button(joy, mapped[i].source, 0);
+        input_poll(&in);
+        CHECK(in.released == mapped[i].action);
+    }
+    axis(joy, SDL_CONTROLLER_AXIS_TRIGGERLEFT, 20000);
+    axis(joy, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, -18000);
+    input_poll(&in);
+    CHECK(in.held == IN_R && in.rt > 128 && in.rt < 255 && in.lt > 0 && in.lt < 128);
+    CHECK(configure_gamepad("0,1,2,3,4,5,2,2,6"));
+    platform_input_set_touch_mask(IN_JUMP);
+    keys[SDL_SCANCODE_C] = 1;
+    input_poll(&in);
+    CHECK(in.held == (IN_JUMP | IN_TRICK | IN_BOOST) && in.rt == 0 && in.lt == 0);
+    platform_input_set_touch_mask(0);
+    keys[SDL_SCANCODE_C] = 0;
+    axis(joy, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 20000);
+    input_poll(&in);
+    CHECK(in.held == IN_BOOST && !in.pressed);
+    axis(joy, SDL_CONTROLLER_AXIS_TRIGGERLEFT, -32768);
+    input_poll(&in);
+    CHECK(in.held == IN_BOOST && !in.released);
+    axis(joy, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, -32768);
+    input_poll(&in);
+    CHECK(!in.held && in.released == IN_BOOST);
+    const char *bad[] = {"", "0,1", "0,1,2,3,4,5,4,5,5", "0,1,2,3,4,5,7,5,6",
+                         "0,1,2,3,4,5,x,5,6", "0,1,2,3,4,5,4,5,6,"};
+    for (size_t i = 0; i < SDL_arraysize(bad); ++i) {
+        CHECK(configure_gamepad(layout));
+        CHECK(!configure_gamepad(bad[i]) && s_gamepad == default_gamepad);
+    }
+    CHECK(configure_gamepad(layout) && configure_gamepad(NULL) && s_gamepad == default_gamepad);
+    puts("PASS gamepad remap, shared triggers, analogue travel, independent touch and keys, fallback");
+}
+
 int main(void) {
     SDL_SetMainReady();
     CHECK(!SDL_Init(SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS | SDL_INIT_TIMER));
@@ -144,6 +196,7 @@ int main(void) {
     input_poll(&p1);
     CHECK(p1.released == (IN_JUMP | IN_START));
     puts("PASS duplicate event handling, held launcher buttons, edges");
+    check_gamepad(first);
 
     axis(first, 0, 4500);
     input_poll(&p1);
@@ -209,6 +262,10 @@ int main(void) {
     input_poll(&p1);
     CHECK(p1.dpad == (IN_UP | IN_LEFT));
     CHECK(p1.held == (IN_UP | IN_LEFT | IN_JUMP | IN_START | IN_R) && p1.rt == 255);
+    CHECK(configure_gamepad("2,1,0,3,4,5,4,3,6"));
+    input_poll(&p1);
+    CHECK(p1.held == (IN_UP | IN_LEFT | IN_BOOST | IN_START | IN_ALT) && !p1.rt);
+    CHECK(configure_gamepad(NULL));
     button(third, 8, 1);
     input_poll(&p1);
     mock_ticks += 1499;

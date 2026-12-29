@@ -65,11 +65,11 @@ The Windows ZIP includes `examples/Leaf-Storm.zip`, a small stage-start example.
 
 ## Roadmap for v1.1.0
 
-The **Display & Customization Update** is planned to include the following improvements.
+The **Display & Customization Update** is in development. The first three options are available in local test builds. They are disabled by default or use the original bindings. See [the test guide](platform/tests/DISPLAY.md) for the current scope and checks.
 
-- [ ] **Dual-screen mode** — Show the two DS screens separately, one above the other.
-- [ ] **Up to 120 FPS** — Support higher refresh rates while keeping the original game speed, animation timing and stage timer.
-- [ ] **Gamepad remapping** — Reassign controller buttons on Windows and Android.
+- [x] **Dual-screen mode** — Choose side by side or stacked in Options → Display for ordinary stages.
+- [x] **Up to 120 FPS** — Support higher refresh rates while keeping the original game speed, animation timing and stage timer.
+- [x] **Gamepad remapping** — Reassign controller buttons on Windows and Android.
 - [ ] **Graphics settings** — Adjust internal resolution, texture filtering and VSync.
 - [ ] **Mod profiles** — Save and switch between sets of enabled mods and their load orders.
 - [ ] **Performance and compatibility** — Improve frame pacing and reduce memory use on older Android devices.

@@ -28,6 +28,10 @@ int platform_is_background(void);
 int platform_sdl_has_gl(void);
 void platform_sdl_get_drawable_size(int *w, int *h);
 void platform_sdl_swap(void);
+int platform_refresh_rate(void);
+int platform_fast_frames(void);
+int srpc_dual_requested(void);
+void platform_midpoint(void);
 void platform_input_set_touch_mask(uint32_t mask);
 int platform_input_has_gamepad(void);
 

@@ -136,6 +136,99 @@ function keyboard() {
   }));
 }
 
+// One action per SDL button position. See GamepadBindings.kt and RUSH_GAMEPAD.
+const padPositions = [
+  ['A', 'Bottom'], ['B', 'Right'], ['X', 'Left'], ['Y', 'Top'],
+  ['LB', 'Left bumper'], ['RB', 'Right bumper'], ['LT', 'Left trigger'],
+  ['RT', 'Right trigger'], ['Start', 'Menu']
+];
+const padActions = ['Jump / Confirm', 'Trick / Cancel', 'Boost', 'Alt. boost',
+  'Left trigger', 'Air action', 'Pause'];
+const defaultPad = [0, 1, 2, 3, 4, 5, 4, 5, 6];
+let padButton = 0;
+
+function padRow(grid, badge, label, value, key, run) {
+  const line = el('div', 'binding');
+  const name = el('div', 'action', label);
+  name.prepend(el('b', '', badge));
+  const slot = button(value, key, run, 'tool slot', badge + ' · ' + label + ' · ' + value);
+  line.append(name, slot);
+  grid.append(line);
+}
+
+function savePad(gamepad, focus) {
+  call('set_game_options', {options: {...state.gameOptions, gamepad}}, focus);
+}
+
+function gamepad() {
+  $('#heading').textContent = 'GAMEPAD';
+  details.hidden = false;
+  details.replaceChildren(el('strong', '', 'BUTTON LAYOUT'),
+    el('p', '', 'Select a button, then choose its action. Use the physical positions if the labels on your controller differ.'),
+    el('p', '', 'Changes save automatically. Movement, launcher controls and holding Back to quit stay the same.'));
+  const grid = el('div', 'bindings pad-grid');
+  const mapping = state.gameOptions.gamepad;
+  padPositions.forEach(([badge, label], index) => {
+    padRow(grid, badge, label, padActions[mapping[index]], 'pad-' + index, () => {
+      padButton = index;
+      go('assign', 'action-' + mapping[index]);
+    });
+  });
+  panel.append(grid, button('DEFAULTS', 'reset-pad', () => {
+    message('RESET GAMEPAD?', 'Restore the original gamepad controls?',
+      [['CANCEL'], ['RESET', () => savePad(defaultPad, 'pad-0')]]);
+  }));
+}
+
+function assign() {
+  const source = padPositions[padButton][0];
+  const mapping = state.gameOptions.gamepad;
+  const previous = mapping[padButton];
+  const swap = mapping.filter(action => action === previous).length === 1;
+  $('#heading').textContent = 'BIND ' + source.toUpperCase();
+  details.hidden = false;
+  details.replaceChildren(el('strong', '', 'CHOOSE AN ACTION'),
+    el('p', '', source + ' currently controls ' + padActions[previous] + '.'),
+    el('p', '', swap ? 'This is the only button for that action. It will swap with the button shown.' :
+      'Another button already has this action. You can reassign ' + source + ' independently.'));
+  const grid = el('div', 'bindings pad-grid');
+  const badges = ['A', 'B', 'X', 'Y', 'L', 'R', 'Start'];
+  padActions.forEach((name, index) => {
+    const other = mapping.indexOf(index);
+    const label = index === previous ? 'Current' : swap ? 'Swap with ' + padPositions[other][0] : 'Assign';
+    padRow(grid, badges[index], name, label, 'action-' + index, () => {
+      returnHome();
+      if (index === previous) return;
+      const next = mapping.slice();
+      if (swap) next[other] = previous;
+      next[padButton] = index;
+      savePad(next, 'pad-' + padButton);
+    });
+  });
+  panel.append(grid, button('CANCEL', 'cancel-pad', returnHome));
+}
+
+function display() {
+  $('#heading').textContent = 'DISPLAY';
+  details.hidden = false;
+  details.replaceChildren(el('strong', '', '120 FPS'),
+    el('p', '', 'Experimental. Actual frame rate depends on your display and hardware.'),
+    el('strong', '', 'DUAL SCREEN'),
+    el('p', '', 'Select to cycle through Off, Side by side and Stacked in stages. Changes save automatically for the next game.'));
+  const {fps120, dualScreen, stackedScreens} = state.gameOptions;
+  panel.append(modSwitch('fps120', fps120, () => {
+    call('set_game_options', {options: {...state.gameOptions, fps120: !fps120}}, 'fps120');
+  }, '120 FPS', '120 FPS'));
+  const mode = !dualScreen ? 0 : stackedScreens ? 2 : 1;
+  const label = ['OFF', 'SIDE BY SIDE', 'STACKED'][mode];
+  const layout = button('DUAL SCREEN', 'dualScreen', () => {
+    const options = {...state.gameOptions, dualScreen: mode !== 2, stackedScreens: mode === 1};
+    call('set_game_options', {options}, 'dualScreen');
+  }, 'tool mod-switch', 'Dual screen · ' + label + ' · Select to change layout');
+  layout.append(el('span', 'screen-layout', label));
+  panel.append(layout);
+}
+
 function audio() {
   $('#heading').textContent = 'AUDIO';
   details.hidden = false;

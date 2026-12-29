@@ -43,13 +43,25 @@ The launcher saves the report locally. Review the text before sharing it. For gr
 
 Use the D-pad or left stick to navigate. **A** or **Start** selects. **B** or **Back** returns. In **Mods**, use left and right to select a row action. **LB / RB** changes the priority of the selected enabled mod and **Y** refreshes the list. Windows file dialogs still use their standard controls.
 
-In the game, use the D-pad or left stick to move, **A** to jump, **X** to boost, **B** for tricks and **Start** to pause. The bumpers and triggers operate L and R. Hold **Select / Back** for 1.5 seconds to return to the launcher.
+In the game, use the D-pad or left stick to move. By default **A** jumps, **X** boosts, **B** performs tricks and **Start** pauses. The bumpers and triggers operate L and R. Hold **Select / Back** for 1.5 seconds to return to the launcher.
+
+Open **OPTIONS → GAMEPAD** on either device. Choose a physical button, then the action you want. A, B, X and Y refer to the bottom, right, left and top positions. The menu shows a swap when the original action needs another button. You can assign a spare bumper or trigger independently. Use **DEFAULTS** to restore all nine buttons.
+
+This layout applies to both controllers in the game. Movement, the quit shortcut and launcher navigation stay fixed. Use only buttons your controller has. On Windows, edits save immediately. On Android, select **DONE**, then **SAVE** in Options.
 
 The game and launcher load the included [SDL GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) and then the optional `gamecontrollerdb.user.txt` next to the executables. Place your own SDL2 mappings with the `platform:Windows,` field in the user file and restart both programs. If a controller triggers two actions, check for a second virtual controller from a remapping utility. For troubleshooting choose **Options → Export Logs** after playing.
 
+## Display
+
+Both settings under **OPTIONS → DISPLAY** are off by default. **120 FPS** enables experimental high frame rate rendering while game logic stays at 60 Hz. Actual frame rate depends on the device and display.
+
+Select **DUAL SCREEN** to cycle through **OFF**, **SIDE BY SIDE** and **STACKED**. This changes how the two screens appear in stages. The Android game stays in landscape even when the screens are stacked.
+
+On Android, **FILL SCREEN** is also in this menu. Select **DONE**, then **SAVE** in Options. Windows saves changes automatically. Start the game again to use the new settings.
+
 ## Keyboard and audio
 
-Open **OPTIONS → KEYBOARD** and select a slot to assign a physical key. Each action has room for three keys and needs at least one. Press Esc to cancel, use **CLEAR** to free an extra slot, or choose **DEFAULTS** to restore the layout. The launcher offers to swap or move an assigned key when possible. Changes save automatically and apply to the next session. Esc always exits gameplay. Launcher and controller controls stay fixed.
+Open **OPTIONS → KEYBOARD** and select a slot to assign a physical key. Each action has room for three keys and needs at least one. Press Esc to cancel, use **CLEAR** to free an extra slot, or choose **DEFAULTS** to restore the layout. The launcher offers to swap or move an assigned key when possible. Changes save automatically and apply to the next session. Esc always exits gameplay. Keyboard edits leave launcher and gamepad controls unchanged.
 
 Use **OPTIONS → AUDIO** to set **MUSIC** and **SFX** from 0% to 100% independently. Select **APPLY** to save for the next game. At 100% the original in-game levels apply.
 
@@ -69,7 +81,7 @@ Use **OPTIONS → AUDIO** to set **MUSIC** and **SFX** from 0% to 100% independe
 
 ## Files and compatibility
 
-The launcher keeps `launcher.json` (game data folder, keyboard bindings, audio levels and **PLAY WITHOUT MODS** setting), `imports/`, `sonicrush.sav` and `mods/` beside the launcher. Enabled IDs are listed in `mods/enabled.txt`, highest priority first.
+The launcher keeps `launcher.json` (game data folder, keyboard and gamepad bindings, display settings, audio levels and **PLAY WITHOUT MODS** setting), `imports/`, `sonicrush.sav` and `mods/` beside the launcher. Enabled IDs are listed in `mods/enabled.txt`, highest priority first.
 
 Each mod needs a UTF-8 `mod.ini` and a `disc/` folder with replacements in the port's converted formats. Put both at the ZIP root or inside one enclosing folder. The sample's `disc/debug/start.txt` contains `0` followed by a newline.
 

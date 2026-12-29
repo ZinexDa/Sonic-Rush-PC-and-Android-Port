@@ -18,11 +18,25 @@ pub(super) const DEFAULT_KEYS: Keys = [
     [8, 18, 0],    // R
 ];
 
+// A, B, X, Y, LB, RB, LT, RT, Start. See RUSH_GAMEPAD in input_sdl.c.
+fn default_gamepad() -> [u8; 9] {
+    [0, 1, 2, 3, 4, 5, 4, 5, 6]
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct GameOptions {
     keys: Keys,
     music: u8,
     sfx: u8,
+    #[serde(default = "default_gamepad")]
+    gamepad: [u8; 9],
+    #[serde(default)]
+    fps120: bool,
+    #[serde(default)]
+    dual_screen: bool,
+    #[serde(default)]
+    stacked_screens: bool,
 }
 
 impl Default for GameOptions {
@@ -31,6 +45,10 @@ impl Default for GameOptions {
             keys: DEFAULT_KEYS,
             music: 100,
             sfx: 100,
+            gamepad: default_gamepad(),
+            fps120: false,
+            dual_screen: false,
+            stacked_screens: false,
         }
     }
 }
@@ -48,6 +66,9 @@ pub(super) fn load<'de, D: Deserializer<'de>>(
 
 impl GameOptions {
     pub(super) fn validate(&self) -> Result<()> {
+        if self.gamepad.iter().any(|&a| a >= 7) || !(0..7).all(|a| self.gamepad.contains(&a)) {
+            return Err("Keep a gamepad button assigned to each action.".into());
+        }
         if self.music > 100 || self.sfx > 100 {
             return Err("Choose a volume between 0 and 100%.".into());
         }
@@ -72,6 +93,12 @@ impl GameOptions {
     }
 
     pub(super) fn configure(&self, game: &mut Command) {
+        let gamepad = self
+            .gamepad
+            .iter()
+            .map(u8::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
         let keys = self
             .keys
             .iter()
@@ -79,7 +106,15 @@ impl GameOptions {
             .map(u8::to_string)
             .collect::<Vec<_>>()
             .join(",");
+        let dual_mode = match (self.dual_screen, self.stacked_screens) {
+            (false, _) => "0",
+            (true, false) => "1",
+            (true, true) => "2",
+        };
         game.env("RUSH_KEYBOARD", keys)
+            .env("RUSH_GAMEPAD", gamepad)
+            .env("RUSH_120FPS", if self.fps120 { "1" } else { "0" })
+            .env("RUSH_DUAL_SCREEN", dual_mode)
             .env("RUSH_MUSIC_VOLUME", self.music.to_string())
             .env("RUSH_SFX_VOLUME", self.sfx.to_string());
     }
@@ -97,6 +132,9 @@ mod tests {
         let mut options = GameOptions {
             music: 0,
             sfx: 67,
+            gamepad: [2, 1, 0, 3, 4, 5, 0, 5, 6],
+            fps120: true,
+            dual_screen: true,
             ..GameOptions::default()
         };
         options.keys[0] = [225, 4, 0];
@@ -119,6 +157,9 @@ mod tests {
         };
         assert_eq!(env("RUSH_MUSIC_VOLUME"), "0");
         assert_eq!(env("RUSH_SFX_VOLUME"), "67");
+        assert_eq!(env("RUSH_GAMEPAD"), "2,1,0,3,4,5,0,5,6");
+        assert_eq!(env("RUSH_120FPS"), "1");
+        assert_eq!(env("RUSH_DUAL_SCREEN"), "1");
         assert_eq!(
             env("RUSH_KEYBOARD"),
             "225,4,0,79,7,0,82,26,0,81,22,0,29,44,13,27,80,14,6,15,0,25,12,0,40,0,0,20,24,0,8,18,0"
@@ -127,11 +168,70 @@ mod tests {
     }
 
     #[test]
+    fn legacy_settings_keep_keyboard_and_audio_with_default_gamepad_and_display() {
+        let mut keys = DEFAULT_KEYS;
+        keys.swap(4, 5);
+        let old = serde_json::json!({"keys": keys, "music": 12, "sfx": 89});
+        let options: GameOptions = serde_json::from_value(old).unwrap();
+        assert_eq!(
+            options,
+            GameOptions {
+                keys,
+                music: 12,
+                sfx: 89,
+                ..GameOptions::default()
+            }
+        );
+        assert!(options.validate().is_ok());
+        let saved = serde_json::to_value(options).unwrap();
+        assert_eq!(saved["fps120"], false);
+        assert_eq!(saved["dualScreen"], false);
+        assert_eq!(saved["stackedScreens"], false);
+    }
+
+    #[test]
+    fn dual_screen_uses_three_modes_and_accepts_old_toggle() {
+        let mut json = serde_json::to_value(GameOptions::default()).unwrap();
+        json["dualScreen"] = true.into();
+        json.as_object_mut().unwrap().remove("stackedScreens");
+        let old: GameOptions = serde_json::from_value(json).unwrap();
+        assert!(old.dual_screen && !old.stacked_screens);
+        for (dual_screen, stacked_screens, expected) in [
+            (false, false, "0"),
+            (true, false, "1"),
+            (true, true, "2"),
+            (false, true, "0"),
+        ] {
+            let mut game = Command::new("sonicrush");
+            GameOptions {
+                dual_screen,
+                stacked_screens,
+                ..old
+            }
+            .configure(&mut game);
+            let value = game
+                .get_envs()
+                .find(|(key, _)| *key == "RUSH_DUAL_SCREEN")
+                .and_then(|(_, value)| value)
+                .and_then(|value| value.to_str());
+            assert_eq!(value, Some(expected));
+        }
+    }
+
+    #[test]
     fn invalid_settings_do_not_overwrite_existing_data() {
         let (root, mut app) = isolated("invalid-options");
         app.set_no_mods(true).unwrap();
         let path = root.0.join("launcher.json");
         let before = fs::read(&path).unwrap();
+        for gamepad in [[0; 9], [0, 1, 2, 3, 4, 5, 7, 5, 6]] {
+            assert!(app
+                .set_game_options(GameOptions {
+                    gamepad,
+                    ..GameOptions::default()
+                })
+                .is_err());
+        }
         for invalid in [[41, 0, 0], [0, 0, 0], [80, 80, 0], [79, 0, 0], [255, 0, 0]] {
             let mut options = GameOptions::default();
             options.keys[0] = invalid;

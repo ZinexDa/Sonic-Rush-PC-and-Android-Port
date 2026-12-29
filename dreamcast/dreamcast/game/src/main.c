@@ -1095,6 +1095,21 @@ static void sp_view_begin(int eligible, int new_stage)
     render_set_view(0.0f, 0.0f, 640.0f, 480.0f, 2.5f / g_sp_k, 0);
     ui_set_world_scale(2.5f / g_sp_k);
 }
+/* Draw the two original camera windows, not two copies of the DC
+ * continuous camera. The first pass is the companion, the second the player,
+ * so the HUD, flash and UI clocks still advance exactly once. */
+static int sp_pair;
+static void sp_camera(int i)
+{
+    const CamLayer *cam = camera_layer(i);
+    int bottom = (camera_flags2() & 0x400) != 0;
+    if(cam->y != camera_layer(1-i)->y)
+        bottom = camera_layer(0)->y > camera_layer(1)->y;
+    srpc_screen((bottom ^ i) ? 2 : 1);
+    g_cam_x = cam->x / 256.0f + camera_layer(2)->sx;
+    g_cam_y = cam->y / 256.0f + camera_layer(2)->sy;
+    zonefx_pair_select(i);
+}
 /* after the frame: everything else draws with the original view */
 static void sp_view_end(void)
 {
@@ -1890,7 +1905,14 @@ int main(int argc, char **argv)
         if(ok) camera_apply();   /* g_cam_x / g_cam_y: the DC window + the screen shake */
         {   /* the single-player gameplay view (wider window in ordinary story levels) */
             static int sp_last_stage = -1;
-            sp_view_begin(sp_view_eligible(ok, stage), stage != sp_last_stage || !ok);
+            sp_pair = srpc_dual_requested() && ok && g_player_ok && !g_is_boss &&
+                      !cutscene_active() && !ui_titlecard_active() && ui_state() == UI_PLAYING &&
+                      stage >= 0 && stage < 21 && k_stages[stage][2] != '3';
+            sp_view_begin(!sp_pair && sp_view_eligible(ok, stage), stage != sp_last_stage || !ok);
+            if(sp_pair) {
+                zonefx_pair_prepare();
+                sp_camera(0);
+            }
             sp_last_stage = ok ? stage : -1;
             if(ok && g_dcp_world.frame == 300)   /* one log line a stage: the view in use */
                 printf("sp view: %s k %.3f (eligible %d, mode %d, boss %d)\n", k_stages[stage], (double)g_sp_k,
@@ -1919,32 +1941,41 @@ int main(int argc, char **argv)
          * (player and object models ~0.0035..0.03) < OBJ prio 1 (2..2.64) < layer A 10 < OBJ prio 0 (11..11.64) < HUD 100.
          * The OBJ bands are obj_draw.c's (Stage_InitDisplay BG priorities: A 0, 3D 1, B 2, zone BG 3). */
         render_begin_list(PVR_LIST_OP_POLY);
-        { uint64_t t0 = timer_us_gettime64(); if(ok && !g_is_boss) zonefx_draw_bg(0.0005f); g_dprof[0] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 0, (uint32_t)(timer_us_gettime64() - t0)); }
-        { uint64_t t0 = timer_us_gettime64(); if(g_is_boss) boss_draw(PVR_LIST_OP_POLY); g_dprof[5] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 5, (uint32_t)(timer_us_gettime64() - t0)); }
-        { uint64_t t0 = timer_us_gettime64(); if(ok && g_player_ok && g_model_ok) draw_player_model(PVR_LIST_OP_POLY); g_dprof[2] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 2, (uint32_t)(timer_us_gettime64() - t0)); }
-        { uint64_t t0 = timer_us_gettime64(); if(ok && g_obj_ok && !g_is_boss) objects_draw_models(PVR_LIST_OP_POLY); frameprof_add(FP_D_OMODEL, (uint32_t)(timer_us_gettime64() - t0)); }   /* object models, 3D layer */
+        for(int eye = sp_pair; eye >= 0; --eye) {
+            if(sp_pair) sp_camera(eye);
+            { uint64_t t0 = timer_us_gettime64(); if(ok && !g_is_boss) zonefx_draw_bg(0.0005f); g_dprof[0] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 0, (uint32_t)(timer_us_gettime64() - t0)); }
+            { uint64_t t0 = timer_us_gettime64(); if(g_is_boss) boss_draw(PVR_LIST_OP_POLY); g_dprof[5] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 5, (uint32_t)(timer_us_gettime64() - t0)); }
+            { uint64_t t0 = timer_us_gettime64(); if(ok && g_player_ok && g_model_ok) draw_player_model(PVR_LIST_OP_POLY); g_dprof[2] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 2, (uint32_t)(timer_us_gettime64() - t0)); }
+            { uint64_t t0 = timer_us_gettime64(); if(ok && g_obj_ok && !g_is_boss) objects_draw_models(PVR_LIST_OP_POLY); frameprof_add(FP_D_OMODEL, (uint32_t)(timer_us_gettime64() - t0)); }   /* object models, 3D layer */
+        }
         render_end_list();
         render_begin_list(PVR_LIST_PT_POLY);
-        { uint64_t t0 = timer_us_gettime64(); if(ok && !g_is_boss) { zonefx_draw_layer(1, PVR_LIST_PT_POLY, 0.001f); zonefx_draw_layer(0, PVR_LIST_PT_POLY, 10.0f); } g_dprof[1] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 1, (uint32_t)(timer_us_gettime64() - t0)); }
-        { uint64_t t0 = timer_us_gettime64(); if(g_is_boss) boss_draw(PVR_LIST_PT_POLY); g_dprof[5] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 5, (uint32_t)(timer_us_gettime64() - t0)); }
-        { uint64_t t0 = timer_us_gettime64(); if(ok && g_player_ok && g_model_ok) draw_player_model(PVR_LIST_PT_POLY); g_dprof[2] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 2, (uint32_t)(timer_us_gettime64() - t0)); }
-        { uint64_t t0 = timer_us_gettime64(); if(ok && g_obj_ok && !g_is_boss) objects_draw_models(PVR_LIST_PT_POLY); frameprof_add(FP_D_OMODEL, (uint32_t)(timer_us_gettime64() - t0)); }   /* object models, 3D layer */
-        { uint64_t t0 = timer_us_gettime64(); if(ok && g_obj_ok) obj_draw(PVR_LIST_PT_POLY); g_dprof[3] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 3, (uint32_t)(timer_us_gettime64() - t0)); }
+        for(int eye = sp_pair; eye >= 0; --eye) {
+            if(sp_pair) sp_camera(eye);
+            { uint64_t t0 = timer_us_gettime64(); if(ok && !g_is_boss) { zonefx_draw_layer(1, PVR_LIST_PT_POLY, 0.001f); zonefx_draw_layer(0, PVR_LIST_PT_POLY, 10.0f); } g_dprof[1] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 1, (uint32_t)(timer_us_gettime64() - t0)); }
+            { uint64_t t0 = timer_us_gettime64(); if(g_is_boss) boss_draw(PVR_LIST_PT_POLY); g_dprof[5] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 5, (uint32_t)(timer_us_gettime64() - t0)); }
+            { uint64_t t0 = timer_us_gettime64(); if(ok && g_player_ok && g_model_ok) draw_player_model(PVR_LIST_PT_POLY); g_dprof[2] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 2, (uint32_t)(timer_us_gettime64() - t0)); }
+            { uint64_t t0 = timer_us_gettime64(); if(ok && g_obj_ok && !g_is_boss) objects_draw_models(PVR_LIST_PT_POLY); frameprof_add(FP_D_OMODEL, (uint32_t)(timer_us_gettime64() - t0)); }   /* object models, 3D layer */
+            { uint64_t t0 = timer_us_gettime64(); if(ok && g_obj_ok) obj_draw(PVR_LIST_PT_POLY); g_dprof[3] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 3, (uint32_t)(timer_us_gettime64() - t0)); }
+        }
         render_end_list();
         render_begin_list(PVR_LIST_TR_POLY);
-        { uint64_t t0 = timer_us_gettime64(); if(ok && g_player_ok && g_model_ok) draw_player_model(PVR_LIST_TR_POLY); g_dprof[2] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 2, (uint32_t)(timer_us_gettime64() - t0)); }
-        { uint64_t t0 = timer_us_gettime64(); if(ok && g_obj_ok && !g_is_boss) objects_draw_models(PVR_LIST_TR_POLY); frameprof_add(FP_D_OMODEL, (uint32_t)(timer_us_gettime64() - t0)); }   /* object models, 3D layer */
-        if(ok && g_obj_ok) obj_draw(PVR_LIST_TR_POLY);   /* AnimatorSprite 0x400 (semi-transparent OBJ) */
-        { uint64_t t0 = timer_us_gettime64(); if(g_is_boss) boss_draw(PVR_LIST_TR_POLY); g_dprof[5] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 5, (uint32_t)(timer_us_gettime64() - t0)); }
-        if(g_is_boss) {
-            s32 bm = 0, evy = 0;
-            bossf_blend(&bm, &evy);   /* BossF white-out of the 3D layer (BLDY) */
-            if(bm == 2 && evy > 0)
-                draw_rect_screen(NULL, PVR_LIST_TR_POLY, 0, 0, 640, 480, 0, 0, 0, 0, 9.5f,
-                                 ((uint32_t)(evy > 16 ? 255 : evy * 255 / 16) << 24) | 0xffffff);
-            boss_draw_screen_fx();   /* defeat: BG2 radial lines (Boss_DrawExcBackground) + master brightness flash */
+        for(int eye = sp_pair; eye >= 0; --eye) {
+            if(sp_pair) sp_camera(eye);
+            { uint64_t t0 = timer_us_gettime64(); if(ok && g_player_ok && g_model_ok) draw_player_model(PVR_LIST_TR_POLY); g_dprof[2] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 2, (uint32_t)(timer_us_gettime64() - t0)); }
+            { uint64_t t0 = timer_us_gettime64(); if(ok && g_obj_ok && !g_is_boss) objects_draw_models(PVR_LIST_TR_POLY); frameprof_add(FP_D_OMODEL, (uint32_t)(timer_us_gettime64() - t0)); }   /* object models, 3D layer */
+            if(ok && g_obj_ok) obj_draw(PVR_LIST_TR_POLY);   /* AnimatorSprite 0x400 (semi-transparent OBJ) */
+            { uint64_t t0 = timer_us_gettime64(); if(g_is_boss) boss_draw(PVR_LIST_TR_POLY); g_dprof[5] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 5, (uint32_t)(timer_us_gettime64() - t0)); }
+            if(g_is_boss) {
+                s32 bm = 0, evy = 0;
+                bossf_blend(&bm, &evy);   /* BossF white-out of the 3D layer (BLDY) */
+                if(bm == 2 && evy > 0)
+                    draw_rect_screen(NULL, PVR_LIST_TR_POLY, 0, 0, 640, 480, 0, 0, 0, 0, 9.5f,
+                                     ((uint32_t)(evy > 16 ? 255 : evy * 255 / 16) << 24) | 0xffffff);
+                boss_draw_screen_fx();   /* defeat: BG2 radial lines (Boss_DrawExcBackground) + master brightness flash */
+            }
+            if(ok && !g_is_boss) zonefx_draw_tr();   /* Water Palace: surface sprites (ZoneFx_Zone2_DrawSprites) */
         }
-        if(ok && !g_is_boss) zonefx_draw_tr();   /* Water Palace: surface sprites (ZoneFx_Zone2_DrawSprites) */
         if(g_flash > 0) {
             draw_rect_screen(NULL, PVR_LIST_TR_POLY, 0, 0, 640, 480, 0, 0, 0, 0, 95.0f,
                              ((uint32_t)(g_flash * 15) << 24) | 0xffffff);
@@ -1957,6 +1988,7 @@ int main(int argc, char **argv)
         render_end_list();
         g_prof[2] += timer_us_gettime64() - t_draw0;
         { uint64_t t1 = timer_us_gettime64(); render_end_frame(); g_prof[2] += timer_us_gettime64() - t1; sp_view_end();
+          if(sp_pair) { srpc_screen(0); zonefx_pair_select(2); camera_apply(); }
           frameprof_add(FP_DRAW, (uint32_t)(timer_us_gettime64() - t_draw0)); }
         audio_update();
         if(ok && g_demo) {

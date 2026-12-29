@@ -92,11 +92,16 @@ class SonicRushActivity : SDLActivity() {
 
         val settings = AppSettings(this)
         userTouchEnabled = settings.touchEnabled
-        // Only this game's process inherits these levels, before SDL starts its main thread.
+        // Only the game process inherits these settings, before SDL starts its main thread.
         val audio = settings.audio
         SDLActivity.nativeSetenv("RUSH_MUSIC_VOLUME", audio.music.toString())
         SDLActivity.nativeSetenv("RUSH_SFX_VOLUME", audio.sfx.toString())
-        runCatching { nativeSetFillScreen(if (settings.fillScreen) 1 else 0) }
+        SDLActivity.nativeSetenv("RUSH_GAMEPAD", settings.gamepad.csv)
+        val display = settings.displaySettings
+        SDLActivity.nativeSetenv("RUSH_120FPS", if (display.fps120) "1" else "0")
+        SDLActivity.nativeSetenv("RUSH_DUAL_SCREEN", display.dualMode.toString())
+        runCatching { nativeSetFillScreen(if (display.fill) 1 else 0) }
+        if (display.fps120) requestFastDisplay()
 
         val touchView = TouchOverlayView(this, settings.touchLayout()) { mask ->
             runCatching { nativeSetTouchMask(mask) }
@@ -112,6 +117,21 @@ class SonicRushActivity : SDLActivity() {
         )
 
         touchView.controlsVisible = userTouchEnabled
+    }
+
+    // A preference for this SDL window only. Never change the system refresh
+    // rate or switch resolution. The OS may override it, e.g. on battery saver.
+    @Suppress("DEPRECATION")
+    private fun requestFastDisplay() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val screen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display ?: return
+            else windowManager.defaultDisplay
+        val current = screen.mode
+        val target = screen.supportedModes.filter {
+            it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
+        }.minByOrNull { kotlin.math.abs(it.refreshRate - 120f) } ?: return
+        if (target.refreshRate <= 60.5f) return
+        window.attributes = window.attributes.apply { preferredDisplayModeId = target.modeId }
     }
 
     override fun onResume() {

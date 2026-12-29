@@ -672,6 +672,7 @@ typedef struct {
     int txr_w, txr_h, txr_fmt, txr_filter;
     int uv_clamp, uv_flip;
     int culling, specular, textured;
+    int screen;
     int clip_on;
     int clip_x0, clip_y0, clip_x1, clip_y1;
 } GlDrawState;
@@ -706,7 +707,7 @@ static size_t s_tr_cap = 0;
 static uint32_t s_tr_seq = 0;
 
 static int state_equal(const GlDrawState *a, const GlDrawState *b) {
-    return a->textured == b->textured &&
+    return a->screen == b->screen && a->textured == b->textured &&
            a->txr_base == b->txr_base &&
            a->txr_w == b->txr_w &&
            a->txr_h == b->txr_h &&
@@ -738,7 +739,27 @@ static void apply_scissor(const GlDrawState *st) {
     }
 }
 
-static void gl_draw_verts(pvr_list_t list, const GlDrawState *st, const GlVert *verts, size_t nverts) {
+static int s_screen;
+void srpc_screen(int slot) { s_screen = slot; }
+
+/* Keep each camera at its original 4:3 aspect. Landscape displays show
+ * top/left and bottom/right. A stacked layout is available for tall windows. */
+static void apply_screen(int slot) {
+    if (!slot) return;
+    int row = srpc_dual_requested() != 2;
+    int gap = 2;
+    int w = row ? (s_win_w-gap)/2 : s_win_w;
+    int h = row ? s_win_h : (s_win_h-gap)/2;
+    if (w * 3 > h * 4) w = h*4/3;
+    else h = w*3/4;
+    s_vp_w = w > 0 ? w : 1;
+    s_vp_h = h > 0 ? h : 1;
+    s_vp_x = row ? (s_win_w - 2*w - gap)/2 + (slot-1)*(w+gap) : (s_win_w-w)/2;
+    s_vp_y = row ? (s_win_h-h)/2 : (s_win_h - 2*h - gap)/2 + (2-slot)*(h+gap);
+    glViewport(s_vp_x, s_vp_y, s_vp_w, s_vp_h);
+}
+
+static void draw_now(pvr_list_t list, const GlDrawState *st, const GlVert *verts, size_t nverts) {
     int mode = 0;
     float pal_bank = 0.0f;
     if (!s_gl_ok || !nverts)
@@ -746,6 +767,7 @@ static void gl_draw_verts(pvr_list_t list, const GlDrawState *st, const GlVert *
 
     gl_sync_palette();
     glUseProgram(s_prog);
+    apply_screen(st->screen);
     apply_scissor(st);
 
     if (list == PVR_LIST_OP_POLY) {
@@ -808,6 +830,27 @@ static void gl_draw_verts(pvr_list_t list, const GlDrawState *st, const GlVert *
 
     glDrawArrays(GL_TRIANGLES, 0, (GLsizei)nverts);
 }
+
+static float pvr_z_to_depth01(float pz);
+static void clear_target(void) {
+    glDisable(GL_SCISSOR_TEST);
+    glViewport(0, 0, s_win_w, s_win_h);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthMask(GL_TRUE);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    /* Clear depth to PVR_BGPLANE_Z (0.0001): matches KOS background-plane depth floor */
+    SRPC_GL_CLEAR_DEPTH(pvr_z_to_depth01(PVR_BGPLANE_Z));
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    glViewport(s_vp_x, s_vp_y, s_vp_w, s_vp_h);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(s_vp_x, s_vp_y, s_vp_w, s_vp_h);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glFrontFace(GL_CCW);
+}
+
+#include "frame_interpolation.inc"
 
 static void batch_reserve(size_t add) {
     if (s_batch_count + add > s_batch_cap) {
@@ -954,24 +997,15 @@ void pvr_scene_begin(void) {
         s_vp_y = (s_win_h - s_vp_h) / 2;
     }
 
-    glDisable(GL_SCISSOR_TEST);
-    glViewport(0, 0, s_win_w, s_win_h);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glDepthMask(GL_TRUE);
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    /* Clear depth to PVR_BGPLANE_Z (0.0001): matches KOS background-plane depth floor */
-    SRPC_GL_CLEAR_DEPTH(pvr_z_to_depth01(PVR_BGPLANE_Z));
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-    glViewport(s_vp_x, s_vp_y, s_vp_w, s_vp_h);
-    glEnable(GL_SCISSOR_TEST);
-    glScissor(s_vp_x, s_vp_y, s_vp_w, s_vp_h);
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
-    glFrontFace(GL_CCW);
+    clear_target();
+    interpolate = platform_fast_frames();
+    if (previous_pair != !!s_screen) previous.count = 0;
+    previous_pair = !!s_screen;
+    current.count = current.used = 0;
 }
 
 int pvr_scene_finish(void) {
+    if (s_gl_ok) finish_interpolation();
     s_in_scene = 0;
     vram_flush_deferred_frees();
     s_vbl_count++;
@@ -1049,6 +1083,7 @@ int pvr_prim(const void *data, size_t size) {
     if (cmd == PVR_CMD_POLYHDR && size >= sizeof(pvr_poly_hdr_t)) {
         const pvr_poly_hdr_t *h = (const pvr_poly_hdr_t *)data;
         s_strip_len = 0;
+        s_cur_state.screen = s_screen;
         s_cur_state.txr_base = h->txr_base;
         s_cur_state.txr_w = h->txr_w;
         s_cur_state.txr_h = h->txr_h;

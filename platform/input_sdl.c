@@ -55,6 +55,40 @@ static const KeyboardRow default_keyboard[] = {
 };
 static const KeyboardRow *s_keyboard = default_keyboard;
 
+/* SDL positions are independent of the printed labels on a particular pad.
+ * RUSH_GAMEPAD is one action index per position, in this order. Reserve the
+ * low four bits of the raw button mask for the fixed D-pad directions. */
+enum { GP_A, GP_B, GP_X, GP_Y, GP_LB, GP_RB, GP_LT, GP_RT, GP_START, GP_COUNT };
+#define GP_MASK(key) (1u << (4 + (key)))
+static const uint32_t default_gamepad[GP_COUNT] = {
+    IN_JUMP, IN_TRICK, IN_BOOST, IN_ALT, IN_L, IN_R, IN_L, IN_R, IN_START
+};
+static const uint32_t *s_gamepad = default_gamepad;
+
+static int configure_gamepad(const char *spec) {
+    static const uint32_t actions[] = {
+        IN_JUMP, IN_TRICK, IN_BOOST, IN_ALT, IN_L, IN_R, IN_START
+    };
+    static uint32_t custom[GP_COUNT];
+    s_gamepad = default_gamepad;
+    if (!spec)
+        return 1;
+    unsigned used = 0;
+    for (int i = 0; i < GP_COUNT; ++i) {
+        if (i && *spec++ != ',')
+            return 0;
+        unsigned action = (unsigned)(*spec++ - '0');
+        if (action >= SDL_arraysize(actions))
+            return 0;
+        custom[i] = actions[action];
+        used |= 1u << action;
+    }
+    if (*spec || used != (1u << SDL_arraysize(actions)) - 1)
+        return 0;
+    s_gamepad = custom;
+    return 1;
+}
+
 #ifndef __ANDROID__
 /* RUSH_KEYBOARD is a flat CSV of SDL2 scancodes. Zero denotes an empty
  * slot. Only activate a complete, valid layout, leaving Escape for quit. */
@@ -343,6 +377,11 @@ int platform_sdl_init(int headless) {
     else if (keyboard)
         diagnostics_write("Keyboard: launcher bindings loaded");
 #endif
+    const char *gamepad = SDL_getenv("RUSH_GAMEPAD");
+    if (!configure_gamepad(gamepad))
+        diagnostics_write("Gamepad: invalid bindings, using defaults");
+    else if (gamepad)
+        diagnostics_write("Gamepad: launcher bindings loaded");
     if (SDL_Init(flags) != 0) {
         SRPC_LOGE("platform: SDL_Init failed: %s (continuing without GL/video)", SDL_GetError());
         s_headless = 1;
@@ -445,6 +484,12 @@ void platform_sdl_get_drawable_size(int *w, int *h) {
     if (dh <= 0) dh = 480;
     if (w) *w = dw;
     if (h) *h = dh;
+}
+
+int platform_refresh_rate(void) {
+    SDL_DisplayMode mode;
+    int display = s_window ? SDL_GetWindowDisplayIndex(s_window) : -1;
+    return display >= 0 && SDL_GetCurrentDisplayMode(display, &mode) == 0 ? mode.refresh_rate : 0;
 }
 
 void platform_sdl_swap(void) {
@@ -553,9 +598,11 @@ static uint32_t generic_buttons(const Gamepad *pad, int *back) {
     if (raw_button(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) buttons |= IN_RIGHT;
     if (raw_button(pad, SDL_CONTROLLER_BUTTON_DPAD_UP))    buttons |= IN_UP;
     if (raw_button(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN))  buttons |= IN_DOWN;
-    if (raw_button(pad, SDL_CONTROLLER_BUTTON_START)) buttons |= IN_START;
-    if (raw_button(pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER) || raw_button(pad, 15)) buttons |= IN_L;
-    if (raw_button(pad, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) || raw_button(pad, 16)) buttons |= IN_R;
+    if (raw_button(pad, SDL_CONTROLLER_BUTTON_START)) buttons |= GP_MASK(GP_START);
+    if (raw_button(pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) buttons |= GP_MASK(GP_LB);
+    if (raw_button(pad, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) buttons |= GP_MASK(GP_RB);
+    if (raw_button(pad, 15)) buttons |= GP_MASK(GP_LT);
+    if (raw_button(pad, 16)) buttons |= GP_MASK(GP_RT);
     *back = raw_button(pad, SDL_CONTROLLER_BUTTON_BACK);
 #endif
     if (pad->hats) {
@@ -565,24 +612,24 @@ static uint32_t generic_buttons(const Gamepad *pad, int *back) {
         if (hat & SDL_HAT_UP)    buttons |= IN_UP;
         if (hat & SDL_HAT_DOWN)  buttons |= IN_DOWN;
     }
-    if (raw_button(pad, offset))     buttons |= IN_JUMP;
-    if (raw_button(pad, offset + 1)) buttons |= IN_TRICK;
-    if (raw_button(pad, offset + 2)) buttons |= IN_BOOST;
-    if (raw_button(pad, offset + 3)) buttons |= IN_ALT;
+    if (raw_button(pad, offset))     buttons |= GP_MASK(GP_A);
+    if (raw_button(pad, offset + 1)) buttons |= GP_MASK(GP_B);
+    if (raw_button(pad, offset + 2)) buttons |= GP_MASK(GP_X);
+    if (raw_button(pad, offset + 3)) buttons |= GP_MASK(GP_Y);
 #ifdef __ANDROID__
     if (!offset)
         return buttons;
 #endif
-    if (raw_button(pad, offset + 4)) buttons |= IN_L;
-    if (raw_button(pad, offset + 5)) buttons |= IN_R;
+    if (raw_button(pad, offset + 4)) buttons |= GP_MASK(GP_LB);
+    if (raw_button(pad, offset + 5)) buttons |= GP_MASK(GP_RB);
     int select = offset + 6;
     if (pad->buttons >= offset + 10) {
-        if (raw_button(pad, offset + 6)) buttons |= IN_L;
-        if (raw_button(pad, offset + 7)) buttons |= IN_R;
+        if (raw_button(pad, offset + 6)) buttons |= GP_MASK(GP_LT);
+        if (raw_button(pad, offset + 7)) buttons |= GP_MASK(GP_RT);
         select += 2;
     }
     *back |= raw_button(pad, select);
-    if (raw_button(pad, select + 1)) buttons |= IN_START;
+    if (raw_button(pad, select + 1)) buttons |= GP_MASK(GP_START);
     return buttons;
 }
 
@@ -595,13 +642,13 @@ static uint32_t mapped_buttons(const Gamepad *pad, int *back) {
         {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, IN_RIGHT},
         {SDL_CONTROLLER_BUTTON_DPAD_UP, IN_UP},
         {SDL_CONTROLLER_BUTTON_DPAD_DOWN, IN_DOWN},
-        {SDL_CONTROLLER_BUTTON_A, IN_JUMP},
-        {SDL_CONTROLLER_BUTTON_B, IN_TRICK},
-        {SDL_CONTROLLER_BUTTON_X, IN_BOOST},
-        {SDL_CONTROLLER_BUTTON_Y, IN_ALT},
-        {SDL_CONTROLLER_BUTTON_START, IN_START},
-        {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, IN_L},
-        {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, IN_R},
+        {SDL_CONTROLLER_BUTTON_A, GP_MASK(GP_A)},
+        {SDL_CONTROLLER_BUTTON_B, GP_MASK(GP_B)},
+        {SDL_CONTROLLER_BUTTON_X, GP_MASK(GP_X)},
+        {SDL_CONTROLLER_BUTTON_Y, GP_MASK(GP_Y)},
+        {SDL_CONTROLLER_BUTTON_START, GP_MASK(GP_START)},
+        {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, GP_MASK(GP_LB)},
+        {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, GP_MASK(GP_RB)},
     };
     uint32_t buttons = 0;
     for (size_t i = 0; i < SDL_arraysize(keys); ++i)
@@ -611,9 +658,9 @@ static uint32_t mapped_buttons(const Gamepad *pad, int *back) {
 #ifdef __ANDROID__
     /* SDL2's Android auto-mapper omits digital-only L2/R2. */
     if (!SDL_GameControllerHasAxis(pad->map, SDL_CONTROLLER_AXIS_TRIGGERLEFT) && raw_button(pad, 15))
-        buttons |= IN_L;
+        buttons |= GP_MASK(GP_LT);
     if (!SDL_GameControllerHasAxis(pad->map, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) && raw_button(pad, 16))
-        buttons |= IN_R;
+        buttons |= GP_MASK(GP_RT);
 #endif
     return buttons;
 }
@@ -636,13 +683,16 @@ static void poll_controller(Gamepad *pad, uint32_t *held, uint32_t *dpad,
     uint32_t buttons = pad->map ? mapped_buttons(pad, &back) : generic_buttons(pad, &back);
     if (pad->check_initial) {
         /* A or Start may still be held from selecting Play in the launcher. */
-        pad->suppress = buttons & (IN_JUMP | IN_START);
+        pad->suppress = buttons & (GP_MASK(GP_A) | GP_MASK(GP_START));
         pad->check_initial = 0;
     }
     pad->suppress &= buttons;
     buttons &= ~pad->suppress;
-    *held |= buttons;
     *dpad |= buttons & (IN_LEFT | IN_RIGHT | IN_UP | IN_DOWN);
+    *held |= *dpad;
+    for (int i = 0; i < GP_COUNT; ++i)
+        if (buttons & GP_MASK(i))
+            *held |= s_gamepad[i];
     if (back) {
         Uint32 now = SDL_GetTicks();
         if (!pad->back_down)
@@ -654,10 +704,22 @@ static void poll_controller(Gamepad *pad, uint32_t *held, uint32_t *dpad,
     if (pad->map) {
         *ax = SDL_GameControllerGetAxis(pad->map, SDL_CONTROLLER_AXIS_LEFTX) / 256;
         *ay = SDL_GameControllerGetAxis(pad->map, SDL_CONTROLLER_AXIS_LEFTY) / 256;
-        int l = SDL_GameControllerGetAxis(pad->map, SDL_CONTROLLER_AXIS_TRIGGERLEFT) / 128;
-        int r = SDL_GameControllerGetAxis(pad->map, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) / 128;
-        if (l > *lt) *lt = l;
-        if (r > *rt) *rt = r;
+        /* Preserve analogue travel after swapping L/R. A trigger bound to
+         * another action acts as a digital button only, without leaking its
+         * raw value to Special Stages. Two sources can share one action. */
+        for (int i = GP_LT; i <= GP_RT; ++i) {
+            SDL_GameControllerAxis axis = i == GP_LT ? SDL_CONTROLLER_AXIS_TRIGGERLEFT
+                                                     : SDL_CONTROLLER_AXIS_TRIGGERRIGHT;
+            int value = SDL_GameControllerGetAxis(pad->map, axis) / 128;
+            const uint32_t action = s_gamepad[i];
+            if (action == IN_L) {
+                if (value > *lt) *lt = value;
+            } else if (action == IN_R) {
+                if (value > *rt) *rt = value;
+            } else if (value >= 128) {
+                *held |= action;
+            }
+        }
     } else if (pad->axes >= 2) {
         *ax = SDL_JoystickGetAxis(pad->joy, 0) / 256;
         *ay = SDL_JoystickGetAxis(pad->joy, 1) / 256;

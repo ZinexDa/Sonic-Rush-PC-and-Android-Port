@@ -30,7 +30,8 @@ import kotlin.math.roundToInt
 
 /** The launcher stays on the task stack while SDL runs in its own process. */
 class SetupActivity : Activity() {
-    private enum class Page { HOME, DATA, OPTIONS, AUDIO, CONTROLS, MODS, DETAIL, DELETE, RESET, SAVES, CONFIRM_SAVE }
+    private enum class Page { HOME, DATA, OPTIONS, AUDIO, DISPLAY, CONTROLS, GAMEPAD, ASSIGN,
+        MODS, DETAIL, DELETE, RESET, SAVES, CONFIRM_SAVE }
     private enum class SaveAction { IMPORT, BACKUP, RESTORE }
     private val activeSave by lazy { AssetManagerHelper.getSaveFile(this) }
     private val saves by lazy { SaveStore(activeSave) }
@@ -45,7 +46,9 @@ class SetupActivity : Activity() {
     private var audio = AudioLevels()
     private var editor: TouchEditor? = null
     private var noMods = false
-    private var fill = false
+    private var screen = DisplaySettings()
+    private var gamepad = GamepadBindings.defaults
+    private var padButton = 0
     private var mods = emptyList<ModInfo>()
     private var selected: ModInfo? = null
     private var listOffset = 0
@@ -172,7 +175,8 @@ class SetupActivity : Activity() {
             }
             message.isNotEmpty() -> { message = ""; render() }
             page == Page.CONTROLS -> if (editor?.back() != true) go(Page.OPTIONS)
-            page == Page.SAVES || page == Page.AUDIO -> go(Page.OPTIONS)
+            page == Page.ASSIGN -> go(Page.GAMEPAD)
+            page in listOf(Page.SAVES, Page.AUDIO, Page.DISPLAY, Page.GAMEPAD) -> go(Page.OPTIONS)
             page == Page.CONFIRM_SAVE -> go(Page.SAVES)
             page == Page.HOME -> finish()
             page == Page.DELETE -> go(Page.DETAIL)
@@ -268,7 +272,7 @@ class SetupActivity : Activity() {
         meter = null
         progressLabel = null
         if (page == Page.CONTROLS) {
-            val view = TouchEditor(this, art, layout, fill) { changed ->
+            val view = TouchEditor(this, art, layout, screen.fill) { changed ->
                 layout = changed
                 go(Page.OPTIONS)
             }
@@ -308,6 +312,8 @@ class SetupActivity : Activity() {
                 Page.DATA -> drawData()
                 Page.OPTIONS -> drawOptions()
                 Page.AUDIO -> drawAudio()
+                Page.DISPLAY -> drawDisplay()
+                Page.GAMEPAD, Page.ASSIGN -> drawGamepad()
                 Page.SAVES -> drawSaves()
                 Page.CONFIRM_SAVE -> drawSaveConfirmation()
                 Page.MODS -> drawMods()
@@ -360,7 +366,8 @@ class SetupActivity : Activity() {
         val settings = AppSettings(this)
         touch = settings.touchEnabled
         layout = settings.touchLayout()
-        fill = settings.fillScreen
+        screen = settings.displaySettings
+        gamepad = settings.gamepad
         audio = settings.audio
     }
 
@@ -378,31 +385,119 @@ class SetupActivity : Activity() {
 
     private fun drawOptions() {
         title("OPTIONS")
-        card("Transfer progress or back it up.\nLogs include device details, settings, mod IDs and recent game sessions.",
-            .122f, .223f, left = true, size = 7.2f)
-        button("AUDIO", .369f, center = .233f, w = .394f) { go(Page.AUDIO) }
-        button("SAVE DATA", .547f, center = .233f, w = .394f) {
+        button("DISPLAY", .234f, center = .233f, w = .394f) { go(Page.DISPLAY) }
+        button("AUDIO", .403f, center = .233f, w = .394f) { go(Page.AUDIO) }
+        button("SAVE DATA", .57f, center = .233f, w = .394f) {
             task("Checking save data", job = { saves.acquire().close() }) { go(Page.SAVES) }
         }
-        button("EXPORT LOGS", .725f, center = .233f, w = .394f) { pick(REQ_LOGS) }
+        button("EXPORT LOGS", .733f, center = .233f, w = .394f) { pick(REQ_LOGS) }
         button("TOUCH CONTROLS  " + if (touch) "ON" else "OFF", .234f, true) {
             touch = !touch
             render()
         }
         button("EDIT CONTROLS", .403f) { go(Page.CONTROLS) }
-        button(if (fill) "FILL SCREEN" else "ORIGINAL 4:3", .57f) {
-            fill = !fill
-            render()
-        }
+        button("GAMEPAD", .57f) { go(Page.GAMEPAD) }
         button("SAVE", .733f) {
             try {
-                AppSettings(this).saveOptions(touch, layout, fill, audio)
+                AppSettings(this).saveOptions(touch, layout, screen, audio, gamepad)
                 go(Page.HOME)
             } catch (e: IOException) {
                 message = "Could not save settings. ${e.message.orEmpty()}"
                 render()
             }
         }
+    }
+
+    private fun drawDisplay() {
+        title("DISPLAY")
+        card("120 FPS is experimental. Frame rate depends on your device.\n\nSelect DUAL SCREEN to cycle through Off, Side by side and Stacked in stages. The game stays in landscape.\n\nSelect DONE, then SAVE in Options.",
+            .215f, .67f, left = true, size = 7.4f)
+        fun toggle(name: String, y: Float, value: Boolean, change: (Boolean) -> Unit) {
+            val control = RushSwitch(this, art, value, name, name, change)
+            if (primary == null) primary = control
+            targets[MenuSpot(name, 1, (y * 1000).roundToInt())] = control
+            place(control, .558f, y, .408f, .127f)
+        }
+        toggle("120 FPS", .261f, screen.fps120) { screen = screen.copy(fps120 = it) }
+        val layoutButton = RushLayoutButton(this, art, screen.dualLabel) {
+            screen = screen.nextLayout()
+            screen.dualLabel
+        }
+        targets[MenuSpot("DUAL SCREEN", 1, 418)] = layoutButton
+        place(layoutButton, .558f, .418f, .408f, .127f)
+        toggle("FILL SCREEN", .575f, screen.fill) { screen = screen.copy(fill = it) }
+        button("DONE", .725f) { go(Page.OPTIONS) }
+    }
+
+    private fun drawGamepad() {
+        val buttons = GamepadBindings.buttons
+        val actions = GamepadBindings.actions
+        val assigning = page == Page.ASSIGN
+        title(if (assigning) "BIND " + buttons[padButton].uppercase() else "GAMEPAD")
+        if (assigning) {
+            card("Choose a game action for ${buttons[padButton]}. If this is the only button for ${actions[gamepad[padButton]]}, its action moves to the button shown.",
+                .365f, .33f, left = true, size = 7.3f)
+            button("CANCEL", .725f, center = .233f, w = .394f) { back() }
+        } else {
+            card("Select a button to change it. A, B, X, Y are bottom, right, left, top. Movement and launcher controls stay fixed.\n\nSelect DONE, then SAVE in Options.",
+                .12f, .398f, left = true, size = 7.2f)
+            button("DEFAULTS", .547f, center = .233f, w = .394f) {
+                gamepad = GamepadBindings.defaults
+                lastFocus.remove(Page.GAMEPAD)
+                render()
+            }
+            button("DONE", .725f, center = .233f, w = .394f) { go(Page.OPTIONS) }
+        }
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply {
+            addView(rows)
+            isVerticalScrollBarEnabled = true
+            isScrollbarFadingEnabled = false
+        }
+        cards.add(scroll)
+        val choices = if (assigning) actions else buttons
+        choices.forEachIndexed { index, label ->
+            val description = if (assigning) {
+                val other = gamepad.swapWith(padButton, index)
+                when {
+                    index == gamepad[padButton] -> "Current"
+                    other != null -> "Swap with ${buttons[other]}"
+                    else -> "Assign"
+                }
+            } else actions[gamepad[index]]
+            val base = if (index % 2 == 0) 0xfff4fcff.toInt() else 0xffd5f5ff.toInt()
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isFocusable = true
+                contentDescription = "$label, $description"
+                background = panel(base)
+                setOnFocusChangeListener { _, focused -> background = panel(if (focused) GOLD else base) }
+                setOnClickListener {
+                    if (assigning) {
+                        gamepad = gamepad.assign(padButton, index)
+                        go(Page.GAMEPAD)
+                    } else {
+                        padButton = index
+                        lastFocus[Page.GAMEPAD] = "pad/$index"
+                        lastFocus[Page.ASSIGN] = "pad/${gamepad[index]}"
+                        go(Page.ASSIGN)
+                    }
+                }
+            }
+            val badge = textView(label, 7.4f, 0xffffffff.toInt()).apply { background = panel(INK) }
+            row.addView(badge, LinearLayout.LayoutParams(0, -1, if (assigning) .54f else .28f))
+            row.addView(textView(description, 7.4f), LinearLayout.LayoutParams(0, -1, if (assigning) .46f else .72f))
+            val id = "pad/$index"
+            targets[MenuSpot(id, 1, 247 + 143 * index)] = row
+            if (primary == null || lastFocus[page] == id) primary = row
+            rows.addView(row, LinearLayout.LayoutParams(-1, (unit * 26).roundToInt()).apply {
+                bottomMargin = (unit * 1.5f).roundToInt()
+            })
+        }
+        place(scroll, .558f, .247f, .408f, .641f)
+        val selectedRow = primary
+        scroll.post { selectedRow?.let { scroll.scrollTo(0, it.top - scroll.height / 3) } }
     }
 
     private fun drawAudio() {

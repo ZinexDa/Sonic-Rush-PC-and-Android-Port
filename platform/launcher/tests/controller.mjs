@@ -12,7 +12,8 @@ function fixture(fallback, art) {
   const defaultKeys = [[80,4,0],[79,7,0],[82,26,0],[81,22,0],[29,44,13],
     [27,225,14],[6,15,0],[25,12,0],[40,0,0],[20,24,0],[8,18,0]];
   const snapshot = {
-    defaultKeys, gameOptions: {keys: defaultKeys, music: 100, sfx: 100},
+    defaultKeys, gameOptions: {keys: defaultKeys, music: 100, sfx: 100,
+      gamepad: [0,1,2,3,4,5,4,5,6], fps120: false, dualScreen: false},
     ready: false, running: false, noMods: false, currentSave: {status:'ready'},
     backupSave: {status:'ready'}, mods: ['one', 'two', 'three'].map(id => ({
       id, name:id, folder:id, managed:true, enabled:true, files:2
@@ -142,10 +143,54 @@ function fixture(fallback, art) {
     check(snapshot.gameOptions.keys[1][1]===0,'clear alternate');
     await tap(1);await tap(1);await tap(16);await tap(2);await tap(16);
     check(key()==='key-0-0'&&snapshot.gameOptions.keys[1][1]===7,'default controls');
+    await tap(32);
+    const inPanel = () => {
+      const panel = document.querySelector('.panel').getBoundingClientRect();
+      for (const node of document.querySelectorAll('.panel button,.plaque')) {
+        const box = node.getBoundingClientRect();
+        check(box.top >= panel.top - 1 && box.bottom <= panel.bottom + 1 &&
+          box.left >= panel.left - 1 && box.right <= panel.right + 1,
+          'content overflow on ' + node.innerText);
+      }
+    };
+    inPanel();
+    await tap(4);await tap(16);
+    check(key()==='pad-0'&&document.querySelectorAll('.slot').length===9,'pad grid');
+    inPanel();
+    await tap(16);await tap(4);await tap(4);
+    check(key()==='action-2'&&document.activeElement.innerText==='Swap with X','swap preview');
+    inPanel();
+    await tap(16);
+    check(key()==='pad-0'&&snapshot.gameOptions.gamepad.join()==='2,1,0,3,4,5,4,5,6','pad swap');
+    await tap(16);await tap(32);
+    check(key()==='pad-0','cancel pad edit');
+    await tap(1);await tap(1);await tap(1);await tap(1);
+    check(key()==='pad-6','trigger selection');
+    await tap(16);
+    check(key()==='action-4','current action selected');
+    await tap(1);await tap(16);
+    check(key()==='pad-6'&&snapshot.gameOptions.gamepad.join()==='2,1,0,3,4,5,3,5,6','extra binding');
+    await tap(4);await tap(4);await tap(4);await tap(16);await tap(2);await tap(16);
+    check(key()==='pad-0'&&snapshot.gameOptions.gamepad.join()==='0,1,2,3,4,5,4,5,6','default gamepad');
     await tap(32);await tap(4);await tap(16);
     check(key()==='music','volume menu');
     await tap(8);await tap(4);await tap(8);await tap(8);await tap(4);await tap(16);
     check(snapshot.gameOptions.music===95&&snapshot.gameOptions.sfx===90,'independent audio');
+    await tap(32);await tap(4);await tap(16);
+    check(key()==='fps120'&&document.activeElement.ariaChecked==='false','display menu');
+    await tap(16);await tap(4);await tap(16);
+    check(key()==='dualScreen'&&snapshot.gameOptions.dualScreen&&snapshot.gameOptions.fps120 &&
+      snapshot.gameOptions.music===95&&snapshot.gameOptions.sfx===90,'display preserves audio');
+    const layout = () => document.querySelector('.screen-layout').innerText;
+    check(layout()==='SIDE BY SIDE'&&!snapshot.gameOptions.stackedScreens,'side by side');
+    await tap(16);
+    check(layout()==='STACKED'&&snapshot.gameOptions.stackedScreens&&snapshot.gameOptions.dualScreen,'stacked');
+    inPanel();
+    await tap(16);
+    check(layout()==='OFF'&&!snapshot.gameOptions.stackedScreens&&!snapshot.gameOptions.dualScreen,'single screen');
+    await tap(16);
+    await tap(32);await tap(16);await tap(16);
+    check(!snapshot.gameOptions.fps120&&snapshot.gameOptions.dualScreen,'display toggles independent');
     await tap(32);await tap(32);check(key()==='options','restore home selection');
     const old=epoch;
     game=true;dispatchEvent(new Event('blur'));await wait(4);

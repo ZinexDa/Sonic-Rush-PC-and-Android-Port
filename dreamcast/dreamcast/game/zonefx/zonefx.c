@@ -133,9 +133,14 @@ typedef struct ZScreen {
     u32 flags, flags34;
     u16 limit, water;
 } ZScreen;
+static int s_pair_camera = -1;
 static void screen_of(ZScreen *s) {
     s32 x, y;
-    camera_get_view(&x, &y);
+    if (s_pair_camera < 0) camera_get_view(&x, &y);
+    else {
+        x = camera_layer(s_pair_camera)->x;
+        y = camera_layer(s_pair_camera)->y;
+    }
     s->x = x;
     s->y = y;
     s->px = s_have_prev ? s_prev_x : x;
@@ -681,6 +686,30 @@ void zonefx_view_load(const void *src) {
     s_bg_x = v->bg_x; s_bg_y = v->bg_y; s_prev_x = v->prev_x; s_n0 = v->n0; s_n1 = v->n1;
 }
 void zonefx_set_view_only(int on) { s_view_only = on; }
+
+/* Reproject the existing parallax state without ticking water, palettes or
+ * animation twice. The ordinary continuous window is restored after each list. */
+static struct ZfxView s_pair_views[3];
+void zonefx_pair_select(int index) {
+    zonefx_view_load(&s_pair_views[index]);
+}
+void zonefx_pair_prepare(void) {
+    int i;
+    zonefx_view_save(&s_pair_views[2]);
+    s_view_only = 1;
+    for (i = 0; i < 2; ++i) {
+        zonefx_pair_select(2);
+        s_pair_camera = i;
+        zone_bg_update();
+        if (s_fx_kind == 2 && s_water_row != ZFX_NO_WATER)
+            s_water_row = (((s32)g_obj_camera[0].water << 8) - camera_layer(i)->y) /
+                          (g_obj_camera[0].h ? g_obj_camera[0].h : 256);
+        zonefx_view_save(&s_pair_views[i]);
+    }
+    s_pair_camera = -1;
+    s_view_only = 0;
+    zonefx_pair_select(2);
+}
 
 const ZfxLine *zonefx_lines(void) { return s_lines; }
 int zonefx_water_row(void) {

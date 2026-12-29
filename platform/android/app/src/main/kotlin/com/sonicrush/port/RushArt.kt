@@ -405,6 +405,42 @@ internal class RushSwitch(context: Context, private val art: RushArt, checked: B
     }
 }
 
+/** A three-state button with the same frame and focus colors as the display switches. */
+internal class RushLayoutButton(context: Context, private val art: RushArt,
+                                private var label: String, next: () -> String) : View(context) {
+    init {
+        isFocusable = true
+        contentDescription = "Dual screen, $label"
+        setOnClickListener {
+            label = next()
+            contentDescription = "Dual screen, $label"
+            invalidate()
+        }
+    }
+
+    override fun getAccessibilityClassName() = "android.widget.Button"
+    override fun drawableStateChanged() {
+        super.drawableStateChanged()
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val gap = h * .073f
+        val p = Paint()
+        canvas.drawColor(if (isFocused || isPressed) GOLD else INK)
+        p.color = BLUE
+        canvas.drawRect(gap, gap, w - gap, h - gap, p)
+        p.color = 0xff0053be.toInt()
+        canvas.drawRect(gap, h / 2, w - gap, h - gap, p)
+        p.color = INK
+        canvas.drawRect(w * .49f, gap * 2, w - gap * 2, h - gap * 2, p)
+        art.label(canvas, "DUAL SCREEN", w * .244f, h / 2, w * .44f, h * .29f, Color.WHITE, INK)
+        art.label(canvas, label, w * .734f, h / 2, w * .44f, h * .24f, GOLD)
+    }
+}
+
 internal class RushMeter(context: Context) : View(context) {
     var fraction: Float? = null
         set(value) { field = value; invalidate() }

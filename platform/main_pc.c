@@ -78,7 +78,83 @@ static LONG WINAPI crash_handler(EXCEPTION_POINTERS *ep) {
 static int s_max_frames = 0;
 static int s_frame_count = 0;
 static int s_headless = 0;
-static uint64_t s_last_frame_us = 0;
+/* Simulation always runs at 60 Hz. Count half-ticks from a fixed epoch,
+ * independent of sleep rounding, refresh rate and time spent in SwapWindow. */
+static uint64_t s_epoch_us, s_half_tick;
+static int s_midpoint, s_fast, s_dual, s_cooldown;
+static int s_slow_streak;
+static uint64_t s_prev_tick;
+int srpc_dual_requested(void) { return s_dual; }
+
+#ifdef _WIN32
+/* Windows can coalesce ordinary sleeps to 15.6 ms when the window is
+ * occluded. Use a per-process timer without changing system timer policy. */
+static HANDLE frame_timer;
+static void close_frame_timer(void) {
+    if (frame_timer) CloseHandle(frame_timer);
+    frame_timer = NULL;
+}
+
+static int sleep_until_near(uint64_t remaining) {
+    static int tried;
+    if (!tried) {
+        tried = 1;
+        frame_timer = CreateWaitableTimerExW(NULL, NULL, 0x2 /* HIGH_RESOLUTION */,
+                                            TIMER_MODIFY_STATE | SYNCHRONIZE);
+        if (frame_timer) atexit(close_frame_timer);
+    }
+    if (!frame_timer || remaining < 600) return 0;
+    LARGE_INTEGER due;
+    due.QuadPart = -10 * (LONGLONG)(remaining - 250);
+    if (!SetWaitableTimer(frame_timer, &due, 0, NULL, NULL, FALSE)) return 0;
+    return WaitForSingleObject(frame_timer, 32) == WAIT_OBJECT_0;
+}
+#endif
+
+static void pace(int steps) {
+    if (s_headless) return;
+    uint64_t now = timer_us_gettime64();
+    s_half_tick += steps;
+    uint64_t target = s_epoch_us + s_half_tick * 1000000ULL / 120;
+    if (!s_epoch_us || now > target + 32000) {
+        s_epoch_us = now;
+        s_half_tick = 0;
+        return;
+    }
+    while (target > now) {
+        uint64_t remaining = target - now;
+#ifdef _WIN32
+        if (sleep_until_near(remaining)) {
+            now = timer_us_gettime64();
+            continue;
+        }
+#endif
+        if (remaining > 1300) SDL_Delay((Uint32)((remaining-300)/1000));
+        else if (remaining > 150) SDL_Delay(0);
+        now = timer_us_gettime64();
+    }
+}
+
+int platform_fast_frames(void) {
+    if (!s_fast || s_headless || platform_is_background()) return 0;
+    /* Skip double swaps on slower displays. Re-query after monitor changes. */
+    static int refresh, next_query;
+    if (s_frame_count >= next_query) {
+        refresh = platform_refresh_rate();
+        next_query = s_frame_count + 60;
+    }
+    if (refresh > 0 && refresh < 115) return 0;
+    if (s_cooldown > 0) { --s_cooldown; return 0; }
+    return 1;
+}
+
+void platform_midpoint(void) {
+    pace(1);
+    uint64_t before = timer_us_gettime64();
+    platform_sdl_swap();
+    diagnostics_frame(s_frame_count + 1, before);
+    s_midpoint = 1;
+}
 static const char *s_screenshot_path = NULL;
 
 void platform_set_max_frames(int max_frames) {
@@ -111,9 +187,22 @@ void platform_on_frame_end(void) {
         exit(0);
     }
 
+    pace(s_midpoint ? 1 : 2);
     uint64_t before_swap = timer_us_gettime64();
     platform_sdl_swap();
     diagnostics_frame(s_frame_count, before_swap);
+    uint64_t now = timer_us_gettime64();
+    /* A 60 Hz compositor can block twice per tick despite a 120 Hz request.
+     * Drop the extra pass under sustained pressure and retry after 5 s. */
+    if (s_midpoint && s_prev_tick && now - s_prev_tick > 20000) {
+        if (++s_slow_streak >= 5) {
+            s_cooldown = 300;
+            s_slow_streak = 0;
+            diagnostics_write("120 FPS: slow display or GPU, falling back to 60 for 5 s");
+        }
+    } else if (s_slow_streak) --s_slow_streak;
+    s_prev_tick = now;
+    s_midpoint = 0;
     platform_sdl_pump();
 
     while (platform_is_background() && !platform_should_quit()) {
@@ -128,19 +217,7 @@ void platform_on_frame_end(void) {
         exit(0);
     }
 
-    /* Pace to ~60 Hz when interactive (skip sleep in headless smoke runs). */
-    if (!s_headless) {
-        uint64_t now = timer_us_gettime64();
-        if (s_last_frame_us) {
-            uint64_t dt = now - s_last_frame_us;
-            if (dt < 16667ULL) {
-                uint32_t ms = (uint32_t)((16667ULL - dt) / 1000ULL);
-                if (ms > 0)
-                    SDL_Delay(ms);
-            }
-        }
-        s_last_frame_us = timer_us_gettime64();
-    }
+
 }
 
 static int dir_has_assets(const char *dir) {
@@ -284,6 +361,14 @@ int main(int argc, char **argv) {
             SRPC_LOGE("platform: OpenGL init failed, continuing without rendering");
     }
 
+    /* On Windows SDL_getenv reuses one scratch buffer across calls. */
+    const char *fast = SDL_getenv("RUSH_120FPS");
+    s_fast = fast && SDL_atoi(fast) == 1;
+    const char *dual = SDL_getenv("RUSH_DUAL_SCREEN");
+    s_dual = dual ? SDL_atoi(dual) : 0;
+    if (s_dual != 1 && s_dual != 2) s_dual = 0;
+    diagnostics_write("Display refresh=%d Hz | requested=%d FPS | dual=%d | simulation=60 Hz",
+                      platform_refresh_rate(), s_fast ? 120 : 60, s_dual);
     SRPC_LOGI("Sonic Rush: headless=%d max_frames=%d gl=%d",
               s_headless, s_max_frames, platform_sdl_has_gl());
 

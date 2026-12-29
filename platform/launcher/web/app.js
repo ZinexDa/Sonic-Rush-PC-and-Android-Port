@@ -144,16 +144,17 @@ async function call(command, args = {}, focus, success) {
   }
 }
 
-function go(page) {
+function go(page, focus = '') {
   view = page;
   $('#toast').hidden = true;
-  draw(page === 'home' ? lastHome : '');
+  draw(page === 'home' ? lastHome : focus);
 }
 
 function returnHome() {
   if (busy || state.running) return;
   if (view === 'home') tauri.window.getCurrentWindow().close();
-  else if (['saves', 'keyboard', 'audio'].includes(view)) {
+  else if (view === 'assign') go('gamepad', 'pad-' + padButton);
+  else if (['saves', 'keyboard', 'gamepad', 'display', 'audio'].includes(view)) {
     const page = view;
     go('options');
     focusItem(page);
@@ -191,12 +192,14 @@ function options() {
   $('#heading').textContent = 'OPTIONS';
   details.hidden = false;
   details.replaceChildren(el('strong', '', 'GAME SETTINGS'),
-    el('p', '', 'Back up or transfer a save, change keyboard controls or adjust the music and sound effects.'),
+    el('p', '', 'Transfer saves, customize your keyboard or gamepad, and adjust display and audio settings.'),
     el('strong', '', 'DIAGNOSTICS'),
     el('p', '', 'Export the last two game logs and current mod settings as a text file. Review it before sharing. Nothing is uploaded.'));
   choice('SAVE DATA', 'saves', () => go('saves'));
   choice('KEYBOARD', 'keyboard', () => go('keyboard'));
+  choice('GAMEPAD', 'gamepad', () => go('gamepad'));
   choice('AUDIO', 'audio', () => go('audio'));
+  choice('DISPLAY', 'display', () => go('display'));
   choice('EXPORT LOGS', 'export', () => call('export_logs', {}, 'export', 'Logs saved.'));
 }
 
@@ -369,7 +372,7 @@ function draw(focus) {
   $('#padBack').textContent = view === 'home' ? 'Exit' : 'Back';
   $('#orderHint').hidden = view !== 'mods' || count < 2;
   showHints(padHints);
-  ({home, data, options, saves, mods, keyboard, audio})[view]();
+  ({home, data, options, saves, mods, keyboard, gamepad, assign, display, audio})[view]();
   if (!state.running) focusItem(focus);
 }
 
@@ -420,7 +423,8 @@ function navigate(key, shift = false, gamepad = false) {
   }
   const vertical = key === 'ArrowDown' || key === 'ArrowUp';
   const delta = key === 'ArrowRight' || key === 'ArrowDown' ? 1 : -1;
-  if (view === 'audio' || view === 'keyboard') return navigateOptions(current, vertical, delta);
+  if (['audio', 'keyboard', 'gamepad', 'assign', 'display'].includes(view))
+    return navigateOptions(current, vertical, delta);
   if (shift && vertical && row) return move(state.mods[Number(row.dataset.index)], delta);
   const tools = current?.closest('.tools');
   const selector = vertical
