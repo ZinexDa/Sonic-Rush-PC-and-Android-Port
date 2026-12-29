@@ -127,6 +127,20 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn first_launch_starts_the_game_in_single_screen_mode() {
+        let (root, _) = isolated("first-display");
+        assert!(!root.0.join("launcher.json").exists());
+        let app = Launcher::from_dir(&root.0);
+        assert!(!app.game_options.dual_screen);
+        assert!(!app.game_options.stacked_screens);
+        fs::write(root.0.join(executable("sonicrush")), "").unwrap();
+        let game = app.game_command().unwrap();
+        assert!(game.get_envs().any(|(key, value)| {
+            key == "RUSH_DUAL_SCREEN" && value == Some(std::ffi::OsStr::new("0"))
+        }));
+    }
+
+    #[test]
     fn controls_and_audio_survive_restart_and_reach_only_the_game() {
         let (root, mut app) = isolated("options");
         let mut options = GameOptions {

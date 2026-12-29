@@ -4,6 +4,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class DisplaySettingsTest {
+    @Test fun firstLaunchShowsOffAndStartsWithOneScreen() {
+        val defaults = DisplaySettings()
+        assertEquals("OFF", defaults.dualLabel)
+        assertEquals(0, defaults.dualMode)
+    }
+
     @Test fun cycleLayoutsPreservesOtherOptions() {
         val off = DisplaySettings(fill = true, fps120 = true)
         val side = off.nextLayout()
