@@ -1,9 +1,5 @@
 # Sonic Rush PC and Android Port
 
-<p align="center">
-  <img src="platform/launcher/web/intro/mark.png" width="384" alt="Sonic Rush">
-</p>
-
 An unofficial native port of **Sonic Rush** for Windows x64 and Android. The game runs the decompiled game logic with a combined view of the two DS screens. No emulator is required.
 
 This project is built on **[Wangblows2000's Nintendo DS decompilation](https://github.com/Wangblows2000/Sonic-Rush-Decomp)** and **[Wangblows2000's native Dreamcast port](https://github.com/Wangblows2000/Sonic-Rush-Decomp/tree/dreamcast-port)**.
