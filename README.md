@@ -1,5 +1,9 @@
 # Sonic Rush PC and Android Port
 
+<p align="center">
+  <img src="platform/launcher/web/intro/mark.png" width="384" alt="Sonic Rush">
+</p>
+
 An unofficial native port of **Sonic Rush** for Windows x64 and Android. The game runs the decompiled game logic with a combined view of the two DS screens. No emulator is required.
 
 This project is built on **[Wangblows2000's Nintendo DS decompilation](https://github.com/Wangblows2000/Sonic-Rush-Decomp)** and **[Wangblows2000's native Dreamcast port](https://github.com/Wangblows2000/Sonic-Rush-Decomp/tree/dreamcast-port)**.
@@ -62,6 +66,20 @@ Use a save exported by this port. The launchers validate the 8,012-byte format b
 Choose **Mods → + ZIP** or **+ Folder**. The launcher extracts ZIPs automatically. Turn the new mod **On** and start the game. Higher entries take priority when two mods replace the same file. **Play Without Mods** bypasses the list until you switch it off. Both modes share the same save.
 
 The Windows ZIP includes `examples/Leaf-Storm.zip`, a small stage-start example. The [example source](platform/mods/example) and [mod format guide](MODS.md) describe file replacements. Use mods built for this port. DS ROM patches are a different format.
+
+## Roadmap for v1.1.0
+
+The **Display & Customization Update** is planned to include the following improvements.
+
+- [ ] **Dual-screen mode** — Show the two DS screens separately, one above the other.
+- [ ] **Up to 120 FPS** — Support higher refresh rates while keeping the original game speed, animation timing and stage timer.
+- [ ] **Gamepad remapping** — Reassign controller buttons on Windows and Android.
+- [ ] **Graphics settings** — Adjust internal resolution, texture filtering and VSync.
+- [ ] **Mod profiles** — Save and switch between sets of enabled mods and their load orders.
+- [ ] **Performance and compatibility** — Improve frame pacing and reduce memory use on older Android devices.
+- [ ] **Bug fixes** — Address gameplay and rendering issues reported by players.
+
+Plans may change as development progresses and players share feedback.
 
 ## Reporting issues
 
