@@ -1,0 +1,193 @@
+'use strict';
+
+// KeyboardEvent.code identifies physical keys independently of the OS layout.
+// Keep these SDL2 scancodes in sync with backend/options.rs.
+const keyCodes = new Map(), keyNames = new Map();
+function physicalKey(code, scan, label = code) {
+  keyCodes.set(code, scan);
+  keyNames.set(scan, label);
+}
+for (let i = 0; i < 26; ++i) {
+  const letter = String.fromCharCode(65 + i);
+  physicalKey('Key' + letter, 4 + i, letter);
+}
+for (let i = 0; i < 10; ++i) {
+  physicalKey('Digit' + i, i ? 29 + i : 39, String(i));
+  physicalKey('Numpad' + i, i ? 88 + i : 98, 'Num ' + i);
+}
+for (let i = 1; i <= 12; ++i) physicalKey('F' + i, 57 + i);
+for (const entry of [
+  ['Enter',40], ['Tab',43], ['Space',44], ['Minus',45,'-'], ['Equal',46,'='],
+  ['BracketLeft',47,'['], ['BracketRight',48,']'], ['Backslash',49,'\\'],
+  ['Semicolon',51,';'], ['Quote',52,"'"], ['Backquote',53,'`'], ['Comma',54,','],
+  ['Period',55,'.'], ['Slash',56,'/'], ['CapsLock',57,'Caps'], ['Insert',73,'Ins'],
+  ['Home',74], ['PageUp',75,'PgUp'], ['Delete',76,'Del'], ['End',77], ['PageDown',78,'PgDn'],
+  ['ArrowRight',79,'Right'], ['ArrowLeft',80,'Left'], ['ArrowDown',81,'Down'], ['ArrowUp',82,'Up'],
+  ['NumpadDivide',84,'Num /'], ['NumpadMultiply',85,'Num *'], ['NumpadSubtract',86,'Num -'],
+  ['NumpadAdd',87,'Num +'], ['NumpadEnter',88,'Num ↵'], ['NumpadDecimal',99,'Num .'],
+  ['IntlBackslash',100,'Intl \\'], ['ControlLeft',224,'L Ctrl'], ['ShiftLeft',225,'L Shift'],
+  ['AltLeft',226,'L Alt'], ['ControlRight',228,'R Ctrl'], ['ShiftRight',229,'R Shift'],
+  ['AltRight',230,'R Alt']
+]) physicalKey(...entry);
+
+const actions = [
+  ['←', 'Left', 'Move left or select the previous item.'],
+  ['→', 'Right', 'Move right or select the next item.'],
+  ['↑', 'Up', 'Look up or move up in menus.'],
+  ['↓', 'Down', 'Crouch, roll or move down in menus.'],
+  ['A', 'Jump', 'Jump, perform tricks and confirm menu choices.'],
+  ['X', 'Boost', 'Spend tension to boost.'],
+  ['B', 'Trick', 'Jump, perform tricks or cancel a menu choice.'],
+  ['Y', 'Alt. boost', 'Boost or use the alternate action.'],
+  ['Start', 'Pause', 'Start the game or pause during a stage.'],
+  ['L', 'Left trigger', 'Left shoulder button. Also used in Special Stages.'],
+  ['R', 'Air action', 'Perform an air action or a grind trick.']
+];
+
+function describeKey(target) {
+  const action = actions[target.dataset.row];
+  details.hidden = false;
+  details.replaceChildren(el('strong', '', action ? action[1].toUpperCase() : 'KEYBOARD'),
+    el('p', '', action ? action[2] : 'Restore the original keyboard layout.'),
+    el('p', '', 'Select a slot and press a key. Changes save automatically. Gamepad controls stay the same.'),
+    el('p', '', 'Esc always quits the game.'));
+}
+
+function saveKeys(keys, focus) {
+  call('set_game_options', {options: {...state.gameOptions, keys}}, focus);
+}
+
+let capture = null;
+function bindKey(row, column) {
+  const keys = state.gameOptions.keys.map(group => group.slice());
+  const clear = keys[row][column] && keys[row].filter(Boolean).length > 1;
+  const focus = 'key-' + row + '-' + column;
+  const cancel = () => { capture = null; };
+  const remove = () => {
+    cancel();
+    keys[row][column] = 0;
+    saveKeys(keys, focus);
+  };
+  const choices = [['CANCEL', cancel]];
+  if (clear) choices.push(['CLEAR', remove]);
+  message('PRESS A KEY', actions[row][1] + ' · Slot ' + (column + 1) +
+    '\nEsc to cancel.' + (clear ? ' Backspace to clear.' : ''), choices);
+  modal.oncancel = cancel;
+  capture = (event) => {
+    if (event.key === 'Escape') return choices[0][1]();
+    if (clear && event.key === 'Backspace') return remove();
+    const code = keyCodes.get(event.code);
+    if (!code) {
+      $('#message').textContent = 'That key is unavailable. Try another key or press Esc to cancel.';
+      return false;
+    }
+    const other = keys.findIndex(group => group.includes(code));
+    const previous = keys[row][column];
+    if (code === previous) return cancel();
+    if (other >= 0) {
+      if (!previous && keys[other].filter(Boolean).length === 1) {
+        $('#message').textContent = 'That is the only key for ' + actions[other][1] + '. Choose another key.';
+        return false;
+      }
+      keys[other][keys[other].indexOf(code)] = previous;
+      keys[row][column] = code;
+      cancel();
+      const action = previous ? 'SWAP' : 'MOVE';
+      message(action + ' KEY?', keyNames.get(code) + ' is assigned to ' + actions[other][1] + '.\n' +
+        (previous ? 'Swap it with ' + keyNames.get(previous) + '?' : 'Move it to ' + actions[row][1] + '?'),
+        [['CANCEL'], [action, () => saveKeys(keys, focus)]]);
+      return false;
+    }
+    cancel();
+    keys[row][column] = code;
+    saveKeys(keys, focus);
+  };
+}
+
+function captureKey(event) {
+  if (!capture || !modal.open) return false;
+  event.preventDefault();
+  if (!event.repeat && capture(event) !== false) modal.close();
+  return true;
+}
+
+function keyboard() {
+  $('#heading').textContent = 'KEYBOARD';
+  const grid = el('div', 'bindings');
+  actions.forEach(([badge, name], row) => {
+    const line = el('div', 'binding');
+    const label = el('div', 'action', name);
+    label.prepend(el('b', '', badge));
+    line.append(label);
+    state.gameOptions.keys[row].forEach((scan, column) => {
+      const key = keyNames.get(scan) || '–';
+      const slot = button(key, 'key-' + row + '-' + column, () => bindKey(row, column),
+        'tool slot' + (scan ? '' : ' vacant'), name + ' · Key ' + (column + 1) + ' · ' + (scan ? key : 'Empty'));
+      slot.dataset.row = row;
+      slot.dataset.column = column;
+      line.append(slot);
+    });
+    grid.append(line);
+  });
+  panel.append(grid);
+  panel.append(button('DEFAULTS', 'reset-keys', () => {
+    message('RESET KEYS?', 'Restore the original keyboard controls?',
+      [['CANCEL'], ['RESET', () => saveKeys(state.defaultKeys, 'key-0-0')]]);
+  }));
+}
+
+function audio() {
+  $('#heading').textContent = 'AUDIO';
+  details.hidden = false;
+  details.replaceChildren(el('strong', '', 'GAME VOLUME'),
+    el('p', '', 'Drag a slider or use Left and Right to adjust the volume. Set it to 0% to mute.'),
+    el('p', '', 'Select Apply to save your levels for the next game.'));
+  const options = {...state.gameOptions};
+  for (const [key, label] of [['music', 'MUSIC'], ['sfx', 'SFX']]) {
+    const box = el('label', 'channel');
+    const value = el('output');
+    const slider = el('input');
+    slider.type = 'range';
+    slider.min = 0;
+    slider.max = 100;
+    slider.ariaLabel = label === 'SFX' ? 'Sound effects' : 'Music';
+    slider.dataset.key = key;
+    slider.value = options[key];
+    slider.oninput = () => {
+      options[key] = Number(slider.value);
+      value.textContent = slider.value + '%';
+      slider.style.setProperty('--level', value.textContent);
+      slider.setAttribute('aria-valuetext', value.textContent);
+    };
+    slider.oninput();
+    box.append(el('span', '', label), value, slider);
+    panel.append(box);
+  }
+  choice('APPLY', 'apply-audio', () => call('set_game_options', {options}, 'apply-audio', 'Volume saved.'));
+  choice('DEFAULTS', 'reset-audio', () => {
+    for (const slider of panel.querySelectorAll('input')) {
+      slider.value = 100;
+      slider.oninput();
+    }
+    focusItem('apply-audio');
+  });
+}
+
+function navigateOptions(current, vertical, delta) {
+  if (view === 'keyboard') {
+    const row = Number(current.dataset.row ?? actions.length);
+    const column = Number(current.dataset.column ?? 0);
+    const rows = actions.length + 1;
+    const to = vertical ? (row + delta + rows) % rows : row;
+    return focusItem(to === actions.length ? 'reset-keys' :
+      'key-' + to + '-' + (vertical ? column : (column + delta + 3) % 3));
+  }
+  if (!vertical && current.matches('input')) {
+    current.value = Number(current.value) + delta * 5;
+    current.oninput();
+    return;
+  }
+  const controls = [...panel.querySelectorAll('input,button')];
+  const next = (controls.indexOf(current) + delta + controls.length) % controls.length;
+  focusItem(controls[next].dataset.key);
+}

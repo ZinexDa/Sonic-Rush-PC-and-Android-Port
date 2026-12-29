@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sonic Rush</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="controller.js" defer></script>
+  <script src="options.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body class="plain">
+  <main id="screen" data-view="home">
+    <header class="rail">
+      <i class="speed"></i>
+      <span class="latin">SONIC RUSH</span>
+      <i class="speed"></i>
+    </header>
+    <div class="stage">
+      <div class="illustration" aria-hidden="true">
+        <div class="portrait"></div>
+        <div class="intro">
+          <div class="medal"></div>
+          <img src="intro/mark.png" alt="">
+        </div>
+        <div class="logo"><img src="launcher/title_logo_eng.png" alt=""></div>
+      </div>
+      <div class="seam" aria-hidden="true"></div>
+      <div class="info" id="details" hidden></div>
+      <section class="panel">
+        <h1 id="heading" class="plaque">MENU</h1>
+        <div id="content"></div>
+      </section>
+      <button id="back" type="button" aria-label="Back" title="Back (Esc)" hidden></button>
+    </div>
+    <footer class="rail">
+      <div id="hint"><kbd>↑</kbd><kbd>↓</kbd> Move <kbd>Enter</kbd> Select <kbd>Esc</kbd> <span id="escapeHint">Exit</span></div>
+      <div id="padHint" hidden><kbd>✚</kbd> Move <kbd>A</kbd> Select <kbd>B</kbd> <span id="padBack">Exit</span>
+        <span id="orderHint" hidden><kbd>LB/RB</kbd> Order</span></div>
+      <div id="counter"></div>
+    </footer>
+    <output id="toast" role="status" hidden></output>
+  </main>
+  <dialog id="modal">
+    <h2 id="dialogTitle"></h2>
+    <p id="message"></p>
+    <progress id="progress" max="100" hidden></progress>
+    <div id="answers"></div>
+  </dialog>
+</body>
+</html>

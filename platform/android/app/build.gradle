@@ -1,0 +1,167 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+def sdl2SrcPath = project.hasProperty('sdl2SrcDir')
+        ? file(project.property('sdl2SrcDir'))
+        : file("${rootDir}/../../build/third_party/SDL2")
+
+// SDL 2.32.10 mixes system USB broadcasts and a private permission reply.
+// Target API 34+ requires an explicit flag for this receiver. Patch only the
+// build copy, keeping the external SDK and older Android versions intact.
+def sdlJava = layout.buildDirectory.dir('sdl2/java')
+def syncSdlJava = tasks.register('syncSdlJava', Sync) {
+    inputs.file(project.buildFile)
+    from(new File(sdl2SrcPath, 'android-project/app/src/main/java'))
+    into sdlJava
+    filteringCharset = 'UTF-8'
+    filesMatching('org/libsdl/app/HIDDeviceManager.java') {
+        filter { line ->
+            if (line.trim() != 'mContext.registerReceiver(mUsbBroadcast, filter);') return line
+            return '''        androidx.core.content.ContextCompat.registerReceiver(mContext,
+            mUsbBroadcast, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);'''
+        }
+    }
+}
+
+// A clean checkout ships the open font. Menu backgrounds come from imported data.
+def launcherAssets = layout.buildDirectory.dir('generated/launcherAssets')
+def syncLauncherAssets = tasks.register('syncLauncherAssets', Sync) {
+    from("${rootDir}/../launcher/web/intro") {
+        include '*.png'
+        into 'intro'
+    }
+    from("${rootDir}/../launcher/web/launcher") {
+        include '*.png', '*.ttf', 'OFL.txt'
+        into 'launcher'
+    }
+    // SDL_RWFromFile can open files in the APK asset root without extracting them.
+    from("${rootDir}/../controllerdb") {
+        include 'gamecontrollerdb.txt'
+    }
+    from("${rootDir}/../controllerdb/LICENSE") {
+        rename { 'SDL_GameControllerDB.txt' }
+        into 'licenses'
+    }
+    from(new File(sdl2SrcPath, 'LICENSE.txt')) {
+        rename { 'SDL2.txt' }
+        into 'licenses'
+    }
+    from("${rootDir}/licenses/Android.txt") {
+        into 'licenses'
+    }
+    into launcherAssets
+}
+
+// TV launchers require a landscape tile. Keep locally extracted artwork out of source control.
+def tvResources = layout.buildDirectory.dir('generated/tvResources')
+def menuArt = file("${rootDir}/../launcher/web/launcher")
+def generateTvBanner = tasks.register('generateTvBanner') {
+    inputs.files(fileTree(menuArt) { include 'title_logo_*.png', 'pixel.ttf' })
+    outputs.dir(tvResources)
+    doLast {
+        def banner = new java.awt.image.BufferedImage(320, 180, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        def g = banner.createGraphics()
+        try {
+            g.color = new java.awt.Color(0x0064eb)
+            g.fillRect(0, 0, 320, 180)
+            def base = new File(menuArt, 'title_logo_base.png')
+            def logo = new File(menuArt, 'title_logo_eng.png')
+            if (base.isFile() && logo.isFile()) {
+                g.drawImage(javax.imageio.ImageIO.read(base), 0, -30, 320, 240, null)
+                g.drawImage(javax.imageio.ImageIO.read(logo), 19, 34, 301, 146, 11, 29, 246, 123, null)
+            } else {
+                g.font = java.awt.Font.createFont(java.awt.Font.TRUETYPE_FONT,
+                        new File(menuArt, 'pixel.ttf')).deriveFont(24f)
+                g.color = java.awt.Color.WHITE
+                g.drawString('SONIC RUSH', 40, 102)
+            }
+        } finally {
+            g.dispose()
+        }
+        def out = new File(tvResources.get().asFile, 'drawable-xhdpi/launcher_banner.png')
+        out.parentFile.mkdirs()
+        javax.imageio.ImageIO.write(banner, 'png', out)
+    }
+}
+
+android {
+    namespace 'com.sonicrush.port'
+    compileSdk 35
+    ndkVersion '28.2.13676358'
+
+    defaultConfig {
+        applicationId 'com.sonicrush.port'
+        manifestPlaceholders = [appLabel: '@string/app_name',
+            appIcon: file('src/main/res/mipmap-xxxhdpi/ic_rush.png').isFile() ? '@mipmap/ic_rush' : '@drawable/ic_launcher']
+        minSdk 21
+        targetSdk 35
+        versionCode 2
+        versionName '1.0.0'
+
+        ndk {
+            abiFilters 'armeabi-v7a', 'arm64-v8a'
+        }
+
+        externalNativeBuild {
+            cmake {
+                arguments "-DSDL2_SRC_DIR=${sdl2SrcPath.absolutePath.replace('\\', '/')}",
+                          "-DANDROID_STL=c++_static"
+                cFlags "-O2"
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            debuggable true
+            // Exercise real picker/SDL transfers without sharing the user's data.
+            if (project.findProperty('saveTestBuild') == 'true') {
+                applicationIdSuffix '.savetest'
+                manifestPlaceholders = [appLabel: 'Rush Save Test']
+            }
+        }
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    sourceSets {
+        main {
+            assets.srcDir(launcherAssets)
+            res.srcDir(tvResources)
+            java.srcDirs = ['src/main/kotlin', sdlJava]
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file('../../../CMakeLists.txt')
+            version '3.22.1'
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
+}
+
+tasks.named('preBuild').configure { dependsOn(syncLauncherAssets, generateTvBanner, syncSdlJava) }
+
+dependencies {
+    implementation 'androidx.core:core:1.15.0'
+    implementation 'androidx.documentfile:documentfile:1.0.1'
+    testImplementation 'junit:junit:4.13.2'
+}

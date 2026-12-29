@@ -1,0 +1,172 @@
+// node tests/controller.mjs [path-to-Chrome]
+// Headless integration with real launcher markup and stub Tauri commands.
+// An isolated profile and synthetic state keep the user's files untouched.
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import assert from 'node:assert/strict';
+
+function fixture(fallback) {
+  const defaultKeys = [[80,4,0],[79,7,0],[82,26,0],[81,22,0],[29,44,13],
+    [27,225,14],[6,15,0],[25,12,0],[40,0,0],[20,24,0],[8,18,0]];
+  const snapshot = {
+    defaultKeys, gameOptions: {keys: defaultKeys, music: 100, sfx: 100},
+    ready: true, running: false, noMods: false, currentSave: {status:'ready'},
+    backupSave: {status:'ready'}, mods: ['one', 'two', 'three'].map(id => ({
+      id, name:id, folder:id, managed:true, enabled:true, files:2
+    }))
+  };
+  let listener, epoch, game = false, web = null;
+  const log = [], inputs = [];
+  Object.defineProperty(document, 'hasFocus', {value: () => !game});
+  Object.defineProperty(navigator, 'getGamepads', {value: () => web ? [web] : []});
+  // A headless dump advances virtual timers without displaying real frames.
+  window.requestAnimationFrame = fn => setTimeout(fn, 16);
+  window.cancelAnimationFrame = id => clearTimeout(id);
+  window.__TAURI__ = {
+    event: {async listen(name, fn) { if (name === 'controller-state') listener = fn; }},
+    core: {async invoke(command, args) {
+      log.push(command);
+      if (command === 'controller_input') {
+        epoch = args.generation;
+        inputs.push(args.enabled);
+        return !fallback;
+      }
+      if (command === 'pick_save') return 'safe.sav';
+      if (command === 'import_save' && args.confirm) throw Error('Wrong default!');
+      if (command === 'set_no_mods') snapshot.noMods = args.noMods;
+      if (command === 'set_game_options') snapshot.gameOptions = structuredClone(args.options);
+      if (command === 'close_game') snapshot.running = false;
+      if (command === 'set_order') snapshot.mods = args.ids.map(id => snapshot.mods.find(m => m.id === id));
+      if (command === 'launch') {
+        if (!fallback && inputs.at(-1) !== false) throw Error('SDL is still running');
+        snapshot.running = true;
+      }
+      return structuredClone(snapshot);
+    }}
+  };
+
+  const wait = n => new Promise(resolve => setTimeout(resolve,n));
+  const check = (x, msg) => { if(!x) throw Error(msg); };
+  const input = (mask, token = epoch) => listener({payload:[token, 1, mask]});
+  const tap = async mask => { input(mask);input(0);await wait(3); };
+  const key = () => document.activeElement?.dataset.key;
+  const press = async (code, key = code) => {
+    document.dispatchEvent(new KeyboardEvent('keydown', {code, key, bubbles:true, cancelable:true}));
+    await wait(6);
+  };
+  async function test() {
+    await wait(20);
+    check(key()==='play','initial focus');
+    if (fallback) {
+      const raw = mask => {
+        web = {mapping:'standard',connected:true,index:0,id:'test',
+          buttons:Array.from({length:16},(_,i)=>({pressed:!!(mask&(1<<i))})),axes:[0,0]};
+      };
+      raw(1); await wait(65);
+      check(!snapshot.running,'held A on attach');
+      raw(0); await wait(65);
+      raw(1<<13); await wait(65);
+      check(key()==='mods','standard D-pad');
+      raw(0); await wait(65);
+      web.axes[1]=.8; await wait(65);
+      check(key()==='data','stick');
+      return;
+    }
+    input(4);await wait(380);
+    check(key()==='data','repeat');
+    input(0);await tap(1);
+    check(key()==='mods','up');
+    await tap(64);check(key()==='zip','start');
+    await tap(2);check(key()==='folder','toolbar');
+    await tap(4);check(key()==='no-mods','switch');
+    input(16); await wait(20);
+    input(16); await wait(20); input(0);
+    check(snapshot.noMods && log.filter(c=>c==='set_no_mods').length===1,'confirm repeated');
+    await tap(4);check(key()==='mod-one','row');
+    await tap(256);
+    check(snapshot.mods[1].id==='one'&&key()==='mod-one','priority');
+    await tap(8);check(key()==='remove-1','row buttons');
+    await tap(16);check(document.activeElement.innerText==='CANCEL','safe default');
+    await tap(2);check(document.activeElement.innerText==='REMOVE','modal selection');
+    await tap(32);
+    check(!log.includes('remove_mod')&& key()==='remove-1','cancel and restore focus');
+    await tap(32);check(key()==='mods','return');
+    await tap(4);await tap(16);check(key()==='import','game data');
+    await tap(32);await tap(4);await tap(16);await tap(16);check(key()==='import-save','saves');
+    await tap(16);await tap(32);
+    check(log.includes('import_save')&&key()==='import-save','save lock released');
+    await tap(32);await tap(4);await tap(16);
+    check(key()==='key-0-0'&&document.querySelectorAll('.slot').length===33,'keyboard grid');
+    await tap(2);await tap(4);await tap(16);await press('KeyF', 'ф');
+    check(key()==='key-1-1'&&snapshot.gameOptions.keys[1][1]===9,'physical key binding');
+    await tap(16);await press('Escape');
+    check(!document.querySelector('dialog').open&&snapshot.gameOptions.keys[1][1]===9,'cancel capture');
+    await tap(16);await press('KeyA','a');
+    check(document.activeElement.innerText==='CANCEL','duplicate defaults to cancel');
+    await tap(2);await tap(16);
+    check(snapshot.gameOptions.keys[1][1]===4&&snapshot.gameOptions.keys[0][1]===9,'swap');
+    await tap(16);await press('Backspace');
+    check(snapshot.gameOptions.keys[1][1]===0,'clear alternate');
+    await tap(1);await tap(1);await tap(16);await tap(2);await tap(16);
+    check(key()==='key-0-0'&&snapshot.gameOptions.keys[1][1]===7,'default controls');
+    await tap(32);await tap(4);await tap(16);
+    check(key()==='music','volume menu');
+    await tap(8);await tap(4);await tap(8);await tap(8);await tap(4);await tap(16);
+    check(snapshot.gameOptions.music===95&&snapshot.gameOptions.sfx===90,'independent audio');
+    await tap(32);await tap(32);check(key()==='options','restore home selection');
+    const old=epoch;
+    game=true;dispatchEvent(new Event('blur'));await wait(4);
+    input(1,old); check(key()==='options','background');
+    game=false;dispatchEvent(new Event('focus'));await wait(4);
+    input(1,old); check(key()==='options','stale event');
+    await tap(4);await tap(4);await tap(16);
+    check(snapshot.running&&inputs.at(-1)===false,'paused while game runs');
+    input(16,old);
+    check(log.filter(c=>c==='launch').length===1,'launch repeated');
+    snapshot.running=false;
+    await wait(1670);
+    check(key()==='play'&&inputs.at(-1)===true,'game returned');
+    await tap(16);
+    const close = document.querySelector('[data-key="close-game"]');
+    close.click();
+    check(document.activeElement.innerText==='CANCEL','close confirmation');
+    await wait(1670);
+    check(document.querySelector('dialog').open,'poll preserves close prompt');
+    document.querySelector('#answers button:last-child').click();
+    await wait(20);
+    check(!snapshot.running&&log.includes('close_game')&&key()==='play','launcher closed game');
+    snapshot.running = snapshot.saveLocked = true;
+    await press('F5');
+    check(!document.querySelector('[data-key="close-game"]'),'external game protected');
+  }
+  addEventListener('load',async()=>{
+    try { await test();document.body.setAttribute('data-test','ok'); }
+    catch(e){ document.body.setAttribute('data-test',e.message); }
+  });
+}
+
+const browser = process.argv[2] || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const web = new URL('../web/',import.meta.url);
+const html = readFileSync(new URL('index.html',web),'utf8');
+for(const mode of [false,true]) {
+  const tmp = mkdtempSync(join(tmpdir(),'rush-pad-'));
+  try {
+    const page = join(tmp,'index.html');
+    const script = '<head><base href="'+web.href+'"><script>('+fixture+')('+mode+')</script>';
+    writeFileSync(page,html.replace('<head>',()=>script));
+    const run = spawnSync(browser,['--headless','--disable-gpu','--no-first-run',
+      '--disable-background-networking','--disable-extensions','--disable-sync',
+      '--user-data-dir='+join(tmp,'profile'),'--virtual-time-budget=5500',
+      '--dump-dom',pathToFileURL(page).href],{encoding:'utf8',timeout:30000,windowsHide:true});
+    assert.ifError(run.error);
+    assert.equal(run.status,0,run.stderr.slice(-250));
+    const result=run.stdout.match(/data-test="([^"]*)"/)?.[1];
+    assert.equal(result,'ok',result||run.stderr.slice(-250));
+    console.log('PASS',mode?'Web Gamepad API':'SDL events, focus and launcher navigation');
+  } finally {
+    rmSync(tmp,{recursive:true,force:true,maxRetries:3});
+  }
+}

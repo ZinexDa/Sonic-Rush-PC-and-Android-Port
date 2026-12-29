@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- SDL 2.32.10 selects the API 26 motion and haptics handlers at runtime.
+         SDLActivity.getMotionListener and SDLControllerManager.initialize guard both. -->
+    <issue id="NewApi">
+        <ignore path="**/org/libsdl/app/SDLControllerManager.java" />
+    </issue>
+    <!-- The port does not open an AudioRecord device, use haptics or opt into
+         raw Steam Controller BLE. SDL's BLE manager also checks permissions
+         before use. Normal controllers use Android's input framework. -->
+    <issue id="MissingPermission">
+        <ignore path="**/org/libsdl/app/SDLAudioManager.java" />
+        <ignore path="**/org/libsdl/app/SDLControllerManager.java" />
+        <ignore path="**/org/libsdl/app/HIDDeviceManager.java" />
+        <ignore path="**/org/libsdl/app/HIDDeviceBLESteamController.java" />
+    </issue>
+</lint>
