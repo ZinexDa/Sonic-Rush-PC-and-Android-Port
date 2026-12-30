@@ -1,4 +1,4 @@
-# Sonic Rush PC and Android Port
+# Sonic Rush Decompilation
 
 ## First launch on Windows
 
@@ -47,7 +47,7 @@ In the game, use the D-pad or left stick to move. By default **A** jumps, **X** 
 
 Open **OPTIONS → GAMEPAD** on either device. Choose a physical button, then the action you want. A, B, X and Y refer to the bottom, right, left and top positions. The menu shows a swap when the original action needs another button. You can assign a spare bumper or trigger independently. Use **DEFAULTS** to restore all nine buttons.
 
-This layout applies to both controllers in the game. Movement, the quit shortcut and launcher navigation stay fixed. Use only buttons your controller has. On Windows, edits save immediately. On Android, select **DONE**, then **SAVE** in Options.
+This layout applies to both controllers in the game. Movement, the quit shortcut and launcher navigation stay fixed. Use only buttons your controller has. On both Windows and Android, edits save immediately.
 
 The game and launcher load the included [SDL GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) and then the optional `gamecontrollerdb.user.txt` next to the executables. Place your own SDL2 mappings with the `platform:Windows,` field in the user file and restart both programs. If a controller triggers two actions, check for a second virtual controller from a remapping utility. For troubleshooting choose **Options → Export Logs** after playing.
 
@@ -61,7 +61,7 @@ Open **OPTIONS → DISPLAY**. On Windows, use Left and Right to adjust a setting
 - **HUD** adjusts the size and placement of stage counters independently of the camera. **CLASSIC** keeps counters in the central 4:3 area and **EDGES** moves them to the sides. Choose **FULL**, **MINIMAL** for rings and boost, or **HIDDEN**. Required prompts and boss health remain visible.
 - **120 FPS** enables experimental high frame rate rendering while game logic stays at 60 Hz. Actual frame rate depends on the device and display. It starts off.
 
-On Android, **FILL SCREEN** stretches the classic single view. The game stays in landscape even when the screens are stacked. Select **DONE**, then **SAVE** in Options.
+On Android, **FILL SCREEN** stretches the classic single view, and rotating your device to portrait during regular stages switches seamlessly to a single continuous `2:3` vertical view with its own portrait touch layout. Changes in Android Options save automatically.
 
 ## Keyboard and audio
 

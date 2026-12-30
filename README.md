@@ -1,4 +1,4 @@
-# Sonic Rush PC and Android Port
+# Sonic Rush Decompilation
 
 An unofficial native port of **Sonic Rush** for Windows x64 and Android. The game runs the decompiled game logic with a combined view of the two DS screens. No emulator is required.
 
@@ -47,9 +47,9 @@ On Windows, open **Options → Keyboard**. Select a slot and press a physical ke
 
 Both launchers support controller navigation. System file pickers follow the operating system's controls. See the [controller guide](platform/controllerdb/README.md) for button layouts, custom SDL mappings and troubleshooting.
 
-On Android, open **Options → Edit Controls** to move the D-pad and buttons, adjust size and change opacity. Choose **Done → Save**. When a controller is detected, the enabled touch overlay hides until the last controller disconnects.
+On Android, open **Options → Edit Controls** to move the D-pad and buttons, adjust size and change opacity (with separate layouts for landscape and portrait). Changes save automatically. When a controller is detected, the enabled touch overlay hides until the last controller disconnects.
 
-On both platforms, open **Options → Audio** to set **Music** and **SFX** independently from 0% (mute) to 100% (original volume). Choose **Apply** on Windows or **Done → Save** on Android. The new levels take effect the next time you launch the game. In-game volume settings still apply.
+On both platforms, open **Options → Audio** to set **Music** and **SFX** independently from 0% (mute) to 100% (original volume). Choose **Apply** on Windows; Android saves changes automatically. The new levels take effect the next time you launch the game. In-game volume settings still apply.
 
 ## Move a save between devices
 
@@ -63,17 +63,22 @@ Choose **Mods → + ZIP** or **+ Folder**. The launcher extracts ZIPs automatica
 
 The Windows ZIP includes `examples/Leaf-Storm.zip`, a small stage-start example. The [example source](platform/mods/example) and [mod format guide](MODS.md) describe file replacements. Use mods built for this port. DS ROM patches are a different format.
 
-## Roadmap for v1.1.0
+## Roadmap
 
-The **Display & Customization Update** is in development. The first three options are available in local test builds. They are disabled by default or use the original bindings. See [the test guide](platform/tests/DISPLAY.md) for the current scope and checks.
+### Released in v1.1.0
 
-- [x] **Dual-screen mode** — Choose side by side or stacked in Options → Display for ordinary stages.
-- [x] **Up to 120 FPS** — Support higher refresh rates while keeping the original game speed, animation timing and stage timer.
-- [x] **Gamepad remapping** — Reassign controller buttons on Windows and Android.
+- [x] **Widescreen, camera & HUD options** — Expand regular stages to Auto, 16:9, 16:10 or 21:9, choose Adaptive/DS/Center camera modes with independent Stage and Boss Zoom, and customize HUD scale, placement (`Classic` / `Edges`) and visibility (`Full` / `Minimal` / `Hidden`).
+- [x] **Dual-screen mode** — Choose **Side by Side** or **Stacked** in **Options → Display** for ordinary stages.
+- [x] **Seamless Portrait Mode (Android)** — Rotate your device to portrait during gameplay for a single continuous `2:3` zero-gap vertical view with its own portrait touch layout and live orientation switching without restarting.
+- [x] **Up to 120 FPS & accurate 60 Hz pacing** — Smooth 120 FPS geometry interpolation on high-refresh displays while keeping simulation, audio and the stage timer locked to exact 60 Hz cadence.
+- [x] **Gamepad remapping** — Reassign controller buttons on Windows and Android in **Options → Gamepad**.
+- [x] **Bug fixes & quality of life** — Auto-saving Android options, Dead Line widescreen background seam fix, and `StageRestart` camera/water state resets fixing Mirage Road exploding platforms and Water Palace drowning camera lock.
+
+### Planned for future releases
+
 - [ ] **Graphics settings** — Adjust internal resolution, texture filtering and VSync.
 - [ ] **Mod profiles** — Save and switch between sets of enabled mods and their load orders.
-- [ ] **Performance and compatibility** — Improve frame pacing and reduce memory use on older Android devices.
-- [ ] **Bug fixes** — Address gameplay and rendering issues reported by players.
+- [ ] **Further performance and compatibility** — Continue improving compatibility and reducing memory use on older Android devices.
 
 Plans may change as development progresses and players share feedback.
 

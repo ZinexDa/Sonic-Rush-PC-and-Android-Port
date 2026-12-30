@@ -2,11 +2,11 @@
 
 ## Controls
 
-Use **Options → Display** in either launcher. Choose **Off**, **Side by side** or **Stacked**. The left view represents the upper DS screen in the side-by-side layout. Both views keep a 4:3 aspect ratio. Fill Screen applies to the single view. Android stays in landscape. The game uses the stage camera pair during ordinary play and keeps the existing presentation for menus, title cards, cutscenes, bosses, special stages and Battle Play.
+Use **Options → Display** in either launcher. Choose **Off**, **Side by side** or **Stacked**. The left view represents the upper DS screen in the side-by-side layout. Both views keep a 4:3 aspect ratio. Fill Screen applies to the single view. On Android, rotating to portrait during regular stages switches seamlessly to the continuous `2:3` portrait view. The game uses the stage camera pair during ordinary play and keeps the existing presentation for menus, title cards, cutscenes, bosses, special stages and Battle Play.
 
 **120 FPS** requests an additional render pass. The simulation, collision detection, sound scheduling, stage clock and input sampling keep their 60 Hz cadence. The renderer interpolates compatible geometry, then draws the exact current pose. New geometry, changes of sprite and camera jumps can remain at 60 Hz. This mode is experimental. Sessions on displays reporting less than 115 Hz skip the second pass. Under sustained GPU or compositor pressure the game can retry after five seconds.
 
-In **Options → Gamepad**, try swapping A and B, then reassigning LT. Verify that a spare binding can duplicate an action while each action retains at least one button. Restore Defaults and check analog triggers, reconnect and both Battle Play ports. Launcher navigation, stick movement, D-pad directions and the exit shortcut stay fixed. On Android, choose **Done → Save**. Windows saves immediately.
+In **Options → Gamepad**, try swapping A and B, then reassigning LT. Verify that a spare binding can duplicate an action while each action retains at least one button. Restore Defaults and check analog triggers, reconnect and both Battle Play ports. Launcher navigation, stick movement, D-pad directions and the exit shortcut stay fixed. Both Windows and Android save changes immediately.
 
 ## Windows regression test
 
