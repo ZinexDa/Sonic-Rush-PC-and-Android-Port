@@ -74,6 +74,7 @@ typedef struct CamLook {
 /* Camera_Create: after objects_init (the mirror exists) and dcp_player_create.
  * level_data = the whole level.bin (split map, size); zone/act = gGameState.unk1C/1D. */
 void camera_create(const void *level_data, DcPlayer *p, int zone, int act);
+void camera_stage_restart(void);
 void camera_destroy(void);
 /* Camera_Main (or Camera_Main_Fixed on boss stages) */
 void camera_update(void);

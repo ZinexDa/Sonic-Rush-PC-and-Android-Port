@@ -1196,6 +1196,31 @@ void camera_create(const void *level_data, DcPlayer *p, int zone, int act) {
     s_inited = 1;
 }
 
+void camera_stage_restart(void) {
+    int i;
+    if (!s_inited || (s_g.mode & 4))
+        return;
+    /* Match StageRestart_Create -> Camera_Create on DS: clear object-owned camera
+     * state (bounds, locks, area counters, flags, flags34, water level) before
+     * objects_stage_restart() recreates stage triggers and map objects. */
+    for (i = 0; i < 2; i++) {
+        memset(&C(i), 0, sizeof(C(i)));
+        C(i).water = 0xffff;
+    }
+    g_obj_camera[2].flags = 0;
+    for (i = 0; i < 4; i++)
+        g_obj_camera[2].bound[i] = s_g.map_bound[i];
+    g_obj_camera[2].w = 0x100;
+    g_obj_camera[2].h = 0x100;
+    memset(&s_look, 0, sizeof(s_look));
+    s_look.fn = Camera_Look_Idle;
+    memset(s_lead, 0, sizeof(s_lead));
+    memset(&s_shake, 0, sizeof(s_shake));
+    s_win_bias = s_win_bias_target = s_win_bias_applied = 0;
+    init_dual(s_pl[0], 1);
+    s_respawn = 1;
+}
+
 void camera_destroy(void) {
     s_inited = 0;
     s_pl[0] = s_pl[1] = NULL;

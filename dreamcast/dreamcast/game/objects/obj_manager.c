@@ -1137,6 +1137,11 @@ void objects_stage_restart(void) {
     if (h == NULL || g_obj.prm == NULL)
         return;
     destroy_tasks();
+    for (int k = 0; k < g_obj.n_players; k++) {
+        g_obj.players[k].water_set = 0;
+        g_obj.players[k].water = 0xffff;
+        g_obj.players[k].water_flags = 0;
+    }
     fill_lists(h);
     g_obj.spawn_mask_lo = g_obj.spawn_mask_hi = 0;
     dec_shared_reset();

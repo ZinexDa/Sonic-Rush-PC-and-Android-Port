@@ -1851,8 +1851,9 @@ int main(int argc, char **argv)
                 g_boss_started = 0;
                 printf("boss: restart %s\n", g_is_boss ? "ok" : "FAILED");
             }
-            if(g_stage_restart) {   /* StageRestart in an act: the objects and rings again */
+            if(g_stage_restart) {   /* StageRestart in an act: the camera, objects and rings again */
                 g_stage_restart = 0;
+                camera_stage_restart();
                 if(g_obj_ok) objects_stage_restart();
                 sound_obj_reset();   /* the previous attempt's object sound handles */
                 printf("stage restart: player at %ld,%ld, lives %d\n", (long)(g_player.x >> 8), (long)(g_player.y >> 8), (int)g_dcp_world.lives);
