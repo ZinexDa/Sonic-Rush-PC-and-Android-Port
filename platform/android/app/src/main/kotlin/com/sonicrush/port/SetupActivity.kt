@@ -30,7 +30,7 @@ import kotlin.math.roundToInt
 
 /** The launcher stays on the task stack while SDL runs in its own process. */
 class SetupActivity : Activity() {
-    private enum class Page { HOME, DATA, OPTIONS, AUDIO, DISPLAY, CONTROLS, GAMEPAD, ASSIGN,
+    private enum class Page { HOME, DATA, OPTIONS, AUDIO, DISPLAY, CAMERA, HUD, CONTROLS, GAMEPAD, ASSIGN,
         MODS, DETAIL, DELETE, RESET, SAVES, CONFIRM_SAVE }
     private enum class SaveAction { IMPORT, BACKUP, RESTORE }
     private val activeSave by lazy { AssetManagerHelper.getSaveFile(this) }
@@ -165,6 +165,15 @@ class SetupActivity : Activity() {
         if (action == PadAction.CONFIRM && start !is RushSlider) view.performClick()
     }
 
+    private fun persistOptions(): Boolean = try {
+        AppSettings(this).saveOptions(touch, layout, screen, audio, gamepad)
+        true
+    } catch (e: IOException) {
+        message = "Could not save settings. ${e.message.orEmpty()}"
+        render()
+        false
+    }
+
     private fun back() {
         when {
             busy.isNotEmpty() -> if (canCancel) {
@@ -176,7 +185,15 @@ class SetupActivity : Activity() {
             message.isNotEmpty() -> { message = ""; render() }
             page == Page.CONTROLS -> if (editor?.back() != true) go(Page.OPTIONS)
             page == Page.ASSIGN -> go(Page.GAMEPAD)
-            page in listOf(Page.SAVES, Page.AUDIO, Page.DISPLAY, Page.GAMEPAD) -> go(Page.OPTIONS)
+            page == Page.CAMERA || page == Page.HUD -> {
+                persistOptions()
+                go(Page.DISPLAY)
+            }
+            page in listOf(Page.AUDIO, Page.DISPLAY, Page.GAMEPAD) -> {
+                persistOptions()
+                go(Page.OPTIONS)
+            }
+            page == Page.SAVES -> go(Page.OPTIONS)
             page == Page.CONFIRM_SAVE -> go(Page.SAVES)
             page == Page.HOME -> finish()
             page == Page.DELETE -> go(Page.DETAIL)
@@ -206,12 +223,49 @@ class SetupActivity : Activity() {
 
     // Positions are fractions of the two-screen canvas. Each control remains a native
     // View, so touch, keyboard, accessibility and gamepad focus share one hierarchy.
-    private val unit get() = min(root.height / 192f, root.width / 384f)
+    private val isPortrait get() = root.height > root.width
+    private val unit get() = if (isPortrait) min(root.width / 192f, root.height / 384f)
+        else min(root.height / 192f, root.width / 384f)
 
     private fun place(view: View, x: Float, y: Float, w: Float, h: Float) {
-        val params = FrameLayout.LayoutParams((w * root.width).roundToInt(), (h * root.height).roundToInt())
-        params.leftMargin = (x * root.width).roundToInt()
-        params.topMargin = (y * root.height).roundToInt()
+        var px = x
+        var py = y
+        var pw = w
+        var ph = h
+        if (isPortrait) {
+            val singleCol = busy.isNotEmpty() || message.isNotEmpty() ||
+                page in listOf(Page.HOME, Page.DELETE, Page.RESET, Page.CONFIRM_SAVE)
+            if (view is RushTitle) {
+                px = .14f
+                py = .302f
+                pw = .72f
+                ph = .056f
+            } else if (singleCol && x >= .45f) {
+                val nx = ((x - .55f) / .42f).coerceIn(0f, 1f)
+                val nw = (w / .42f).coerceAtMost(1f)
+                px = .08f + nx * .84f
+                pw = (nw * .84f).coerceAtMost(.92f - px)
+                py = .378f + ((y - .20f) / .70f).coerceIn(0f, 1f) * .47f
+                ph = (h * .58f).coerceAtLeast(.052f)
+            } else if (x < .45f) {
+                val nx = ((x - .03f) / .44f).coerceIn(0f, 1f)
+                val nw = (w / .44f).coerceAtMost(1f)
+                px = .03f + nx * .455f
+                pw = (nw * .455f).coerceAtMost(.485f - px)
+                py = .372f + ((y - .10f) / .80f).coerceIn(0f, 1f) * .485f
+                ph = (h * .57f).coerceAtLeast(.052f)
+            } else {
+                val nx = ((x - .55f) / .42f).coerceIn(0f, 1f)
+                val nw = (w / .42f).coerceAtMost(1f)
+                px = .515f + nx * .455f
+                pw = (nw * .455f).coerceAtMost(.97f - px)
+                py = .372f + ((y - .10f) / .80f).coerceIn(0f, 1f) * .485f
+                ph = (h * .57f).coerceAtLeast(.052f)
+            }
+        }
+        val params = FrameLayout.LayoutParams((pw * root.width).roundToInt(), (ph * root.height).roundToInt())
+        params.leftMargin = (px * root.width).roundToInt()
+        params.topMargin = (py * root.height).roundToInt()
         root.addView(view, params)
     }
 
@@ -235,7 +289,7 @@ class SetupActivity : Activity() {
     private fun textView(value: String, size: Float, color: Int = INK) = TextView(this).apply {
         text = value
         typeface = Typeface.DEFAULT_BOLD
-        setTextSize(TypedValue.COMPLEX_UNIT_PX, unit * size)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, unit * (if (isPortrait) size * .86f else size))
         setTextColor(color)
         gravity = Gravity.CENTER
         includeFontPadding = false
@@ -272,9 +326,9 @@ class SetupActivity : Activity() {
         meter = null
         progressLabel = null
         if (page == Page.CONTROLS) {
-            val view = TouchEditor(this, art, layout, screen.fill) { changed ->
+            val view = TouchEditor(this, art, layout, screen) { changed ->
                 layout = changed
-                go(Page.OPTIONS)
+                if (persistOptions()) go(Page.OPTIONS)
             }
             editor = view
             root.addView(view)
@@ -313,6 +367,8 @@ class SetupActivity : Activity() {
                 Page.OPTIONS -> drawOptions()
                 Page.AUDIO -> drawAudio()
                 Page.DISPLAY -> drawDisplay()
+                Page.CAMERA -> drawCamera()
+                Page.HUD -> drawHud()
                 Page.GAMEPAD, Page.ASSIGN -> drawGamepad()
                 Page.SAVES -> drawSaves()
                 Page.CONFIRM_SAVE -> drawSaveConfirmation()
@@ -338,10 +394,18 @@ class SetupActivity : Activity() {
             }
         }
         if (!home && !loading) {
-            val side = min(root.height * .147f, root.width * .095f)
-            val bw = side / root.width
-            place(RushButton(this, art, "Back", false, back = true) { back() },
-                .496f - bw / 2, .745f, bw, side / root.height)
+            if (isPortrait) {
+                val side = min(root.width * .15f, root.height * .072f)
+                val params = FrameLayout.LayoutParams(side.roundToInt(), side.roundToInt())
+                params.leftMargin = ((root.width - side) / 2f).roundToInt()
+                params.topMargin = (root.height * .872f).roundToInt()
+                root.addView(RushButton(this, art, "Back", false, back = true) { back() }, params)
+            } else {
+                val side = min(root.height * .147f, root.width * .095f)
+                val bw = side / root.width
+                place(RushButton(this, art, "Back", false, back = true) { back() },
+                    .496f - bw / 2, .745f, bw, side / root.height)
+            }
         }
         if (!root.isInTouchMode) defaultTarget()?.requestFocus()
     }
@@ -393,40 +457,90 @@ class SetupActivity : Activity() {
         button("EXPORT LOGS", .733f, center = .233f, w = .394f) { pick(REQ_LOGS) }
         button("TOUCH CONTROLS  " + if (touch) "ON" else "OFF", .234f, true) {
             touch = !touch
-            render()
+            if (persistOptions()) render()
         }
         button("EDIT CONTROLS", .403f) { go(Page.CONTROLS) }
         button("GAMEPAD", .57f) { go(Page.GAMEPAD) }
         button("SAVE", .733f) {
-            try {
-                AppSettings(this).saveOptions(touch, layout, screen, audio, gamepad)
-                go(Page.HOME)
-            } catch (e: IOException) {
-                message = "Could not save settings. ${e.message.orEmpty()}"
-                render()
-            }
+            if (persistOptions()) go(Page.HOME)
         }
+    }
+
+    private fun displayRow(name: String, y: Float, control: View, enabled: Boolean = true) {
+        if (enabled) {
+            if (primary == null) primary = control
+            targets[MenuSpot(name, 1, (y * 1000).roundToInt())] = control
+        } else {
+            control.isEnabled = false
+            control.isFocusable = false
+            control.alpha = .58f
+        }
+        place(control, .558f, y, .408f, if (page == Page.DISPLAY) .113f else .127f)
+    }
+
+    private fun choice(option: DisplayOption, y: Float, enabled: Boolean = true) {
+        val value = if (enabled) screen.label(option) else if (option == DisplayOption.WIDE) "OFF" else "DUAL"
+        val control = RushChoiceButton(this, art, option.title, value) {
+            screen = screen.next(option)
+            if (persistOptions() && option == DisplayOption.WIDE) render()
+            screen.label(option)
+        }
+        displayRow(option.title, y, control, enabled)
     }
 
     private fun drawDisplay() {
         title("DISPLAY")
-        card("120 FPS is experimental. Frame rate depends on your device.\n\nSelect DUAL SCREEN to cycle through Off, Side by side and Stacked in stages. The game stays in landscape.\n\nSelect DONE, then SAVE in Options.",
-            .215f, .67f, left = true, size = 7.4f)
-        fun toggle(name: String, y: Float, value: Boolean, change: (Boolean) -> Unit) {
-            val control = RushSwitch(this, art, value, name, name, change)
-            if (primary == null) primary = control
-            targets[MenuSpot(name, 1, (y * 1000).roundToInt())] = control
-            place(control, .558f, y, .408f, .127f)
+        val tip = when {
+            screen.dualScreen -> "Dual Screen overrides Widescreen, stage camera and Fill Screen."
+            !screen.classic -> "Widescreen shows more of the stage. Auto fits your screen up to 21:9."
+            else -> "Fill stretches the classic 4:3 view. Widescreen shows more of the stage."
         }
-        toggle("120 FPS", .261f, screen.fps120) { screen = screen.copy(fps120 = it) }
-        val layoutButton = RushLayoutButton(this, art, screen.dualLabel) {
+        card("$tip\n120 FPS is experimental.\nChanges save automatically.",
+            .11f, .27f, left = true, size = 7.1f)
+        button("CAMERA", .394f, center = .233f, w = .394f) { go(Page.CAMERA) }
+        button("HUD", .56f, center = .233f, w = .394f) { go(Page.HUD) }
+        button("DEFAULTS", .726f, center = .233f, w = .394f) {
+            screen = DisplaySettings()
+            lastFocus.remove(Page.DISPLAY)
+            if (persistOptions()) render()
+        }
+        displayRow("120 FPS", .234f, RushSwitch(this, art, screen.fps120, "120 FPS", "120 FPS") {
+            screen = screen.copy(fps120 = it)
+            persistOptions()
+        })
+        displayRow("DUAL SCREEN", .356f, RushChoiceButton(this, art, "DUAL SCREEN", screen.dualLabel) {
             screen = screen.nextLayout()
+            if (persistOptions()) render()
             screen.dualLabel
-        }
-        targets[MenuSpot("DUAL SCREEN", 1, 418)] = layoutButton
-        place(layoutButton, .558f, .418f, .408f, .127f)
-        toggle("FILL SCREEN", .575f, screen.fill) { screen = screen.copy(fill = it) }
-        button("DONE", .725f) { go(Page.OPTIONS) }
+        })
+        choice(DisplayOption.WIDE, .478f, !screen.dualScreen)
+        displayRow("FILL SCREEN", .60f, RushSwitch(this, art, screen.useFill, "FILL SCREEN", "FILL SCREEN") {
+            screen = screen.copy(fill = it)
+            persistOptions()
+        }, screen.classic)
+        button("DONE", .726f) { if (persistOptions()) go(Page.OPTIONS) }
+    }
+
+    private fun drawCamera() {
+        title("CAMERA")
+        val tip = if (screen.dualScreen) "Dual Screen uses the two DS cameras. Turn it off to change stage framing and zoom."
+        else "Adaptive looks ahead as you move. DS follows the active DS screen. Center keeps your character near the middle."
+        card("$tip\n\nHigher zoom values show more of the stage. Narrow rooms may limit the view. Boss Zoom applies to regular 3D boss arenas.",
+            .215f, .67f, left = true, size = 7.4f)
+        choice(DisplayOption.CAMERA, .261f, !screen.dualScreen)
+        choice(DisplayOption.ZOOM, .418f, !screen.dualScreen)
+        choice(DisplayOption.BOSS_ZOOM, .575f)
+        button("DONE", .725f) { go(Page.DISPLAY) }
+    }
+
+    private fun drawHud() {
+        title("HUD")
+        card("Classic keeps the HUD in the central 4:3 area. Edges uses the full view.\n\nMinimal keeps rings and boost. Hidden clears the counters. Boss health, required prompts and touch controls stay visible.",
+            .215f, .67f, left = true, size = 7.4f)
+        choice(DisplayOption.HUD_SCALE, .261f)
+        choice(DisplayOption.HUD_POSITION, .418f)
+        choice(DisplayOption.HUD_MODE, .575f)
+        button("DONE", .725f) { go(Page.DISPLAY) }
     }
 
     private fun drawGamepad() {
@@ -439,14 +553,14 @@ class SetupActivity : Activity() {
                 .365f, .33f, left = true, size = 7.3f)
             button("CANCEL", .725f, center = .233f, w = .394f) { back() }
         } else {
-            card("Select a button to change it. A, B, X, Y are bottom, right, left, top. Movement and launcher controls stay fixed.\n\nSelect DONE, then SAVE in Options.",
+            card("Select a button to change it. A, B, X, Y are bottom, right, left, top. Movement and launcher controls stay fixed.\n\nChanges save automatically.",
                 .12f, .398f, left = true, size = 7.2f)
             button("DEFAULTS", .547f, center = .233f, w = .394f) {
                 gamepad = GamepadBindings.defaults
                 lastFocus.remove(Page.GAMEPAD)
-                render()
+                if (persistOptions()) render()
             }
-            button("DONE", .725f, center = .233f, w = .394f) { go(Page.OPTIONS) }
+            button("DONE", .725f, center = .233f, w = .394f) { if (persistOptions()) go(Page.OPTIONS) }
         }
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply {
@@ -476,7 +590,7 @@ class SetupActivity : Activity() {
                 setOnClickListener {
                     if (assigning) {
                         gamepad = gamepad.assign(padButton, index)
-                        go(Page.GAMEPAD)
+                        if (persistOptions()) go(Page.GAMEPAD)
                     } else {
                         padButton = index
                         lastFocus[Page.GAMEPAD] = "pad/$index"
@@ -502,9 +616,9 @@ class SetupActivity : Activity() {
 
     private fun drawAudio() {
         title("AUDIO")
-        card("Drag a slider or press left and right to adjust the game volume.\n\nSelect DONE, then SAVE in Options. The in-game volume settings still apply.",
+        card("Drag a slider or press left and right to adjust the game volume.\n\nChanges save automatically. The in-game volume settings still apply.",
             .495f, .39f, left = true)
-        fun level(name: String, value: Int, y: Float): RushSlider {
+        fun level(name: String, value: Int, y: Float, update: (Int) -> Unit): RushSlider {
             place(View(this).apply { background = panel(0xf6ffffff.toInt()) }, .56f, y, .395f, .211f)
             val label = textView("$name   $value%", 8.5f)
             place(label, .56f, y + .012f, .395f, .078f)
@@ -515,21 +629,23 @@ class SetupActivity : Activity() {
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
                         label.text = "$name   $progress%"
+                        update(progress)
+                        if (!fromUser) persistOptions()
                     }
                     override fun onStartTrackingTouch(bar: SeekBar) {}
-                    override fun onStopTrackingTouch(bar: SeekBar) {}
+                    override fun onStopTrackingTouch(bar: SeekBar) { persistOptions() }
                 })
             }
             targets[MenuSpot(name, 1, (y * 1000).roundToInt())] = slider
             place(slider, .565f, y + .084f, .385f, .111f)
             return slider
         }
-        val music = level("MUSIC", audio.music, .245f)
-        val sfx = level("SFX", audio.sfx, .478f)
+        val music = level("MUSIC", audio.music, .245f) { audio = audio.copy(music = it) }
+        val sfx = level("SFX", audio.sfx, .478f) { audio = audio.copy(sfx = it) }
         primary = music
         button("DONE", .725f) {
             audio = AudioLevels(music.progress, sfx.progress)
-            go(Page.OPTIONS)
+            if (persistOptions()) go(Page.OPTIONS)
         }
     }
 

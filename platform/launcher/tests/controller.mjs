@@ -11,9 +11,11 @@ import assert from 'node:assert/strict';
 function fixture(fallback, art) {
   const defaultKeys = [[80,4,0],[79,7,0],[82,26,0],[81,22,0],[29,44,13],
     [27,225,14],[6,15,0],[25,12,0],[40,0,0],[20,24,0],[8,18,0]];
+  const defaultDisplay = {fps120: false, dualScreen: false, stackedScreens: false,
+    wide: 0, camera: 0, zoom: 125, bossZoom: 100, hudScale: 100, hudPosition: 0, hudMode: 0};
   const snapshot = {
-    defaultKeys, gameOptions: {keys: defaultKeys, music: 100, sfx: 100,
-      gamepad: [0,1,2,3,4,5,4,5,6], fps120: false, dualScreen: false},
+    defaultKeys, defaultDisplay, gameOptions: {keys: defaultKeys, music: 100, sfx: 100,
+      gamepad: [0,1,2,3,4,5,4,5,6], ...defaultDisplay},
     ready: false, running: false, noMods: false, currentSave: {status:'ready'},
     backupSave: {status:'ready'}, mods: ['one', 'two', 'three'].map(id => ({
       id, name:id, folder:id, managed:true, enabled:true, files:2
@@ -191,6 +193,45 @@ function fixture(fallback, art) {
     await tap(16);
     await tap(32);await tap(16);await tap(16);
     check(!snapshot.gameOptions.fps120&&snapshot.gameOptions.dualScreen,'display toggles independent');
+    const wideButton = () => document.querySelector('[data-key="wide"]');
+    check(wideButton().disabled && wideButton().innerText.includes('OFF'), 'Dual forces wide off');
+    await tap(4);await tap(4);
+    check(key()==='camera','navigation skips locked widescreen');
+    await tap(1);await tap(8);await tap(4);await tap(2);
+    check(key()==='wide' && snapshot.gameOptions.wide===1,'auto aspect');
+    await tap(1);await tap(16);
+    check(wideButton().disabled && snapshot.gameOptions.wide===1,'dual preserves preference');
+    await tap(16);
+    check(wideButton().disabled && snapshot.gameOptions.stackedScreens,'stacked locks wide');
+    await tap(16);await tap(4);
+    check(!snapshot.gameOptions.dualScreen && !wideButton().disabled &&
+      wideButton().innerText.includes('AUTO'),'resume widescreen');
+    await press('ArrowRight');
+    check(snapshot.gameOptions.wide===2&&document.activeElement.innerText.includes('16:9'),'16:9');
+    await tap(16);
+    check(snapshot.gameOptions.wide===3&&document.activeElement.innerText.includes('16:10'),'16:10');
+    await tap(2);await tap(2);await tap(8);
+    check(snapshot.gameOptions.wide===4&&document.activeElement.innerText.includes('21:9'),'ratio wrap');
+    inPanel();
+    await tap(4);await tap(16);await tap(8);
+    check(key()==='camera'&&snapshot.gameOptions.camera===2,'center camera');
+    inPanel();
+    await tap(4);await tap(2);await tap(4);await tap(2);
+    check(snapshot.gameOptions.zoom===150&&snapshot.gameOptions.bossZoom===110,'independent zoom');
+    await tap(32);
+    check(key()==='camera'&&document.querySelector('h1').innerText==='DISPLAY','camera back');
+    await tap(4);await tap(16);await tap(8);await tap(8);
+    check(key()==='hudScale'&&snapshot.gameOptions.hudScale===200,'HUD scale wrap');
+    await tap(4);await tap(16);await tap(4);await tap(16);
+    check(snapshot.gameOptions.hudPosition===1&&snapshot.gameOptions.hudMode===1,'HUD edges and minimal');
+    inPanel();
+    await tap(16);await tap(32);
+    check(key()==='hud'&&snapshot.gameOptions.hudMode===2,'HUD hidden and back');
+    await tap(4);await tap(16);await tap(16);
+    check(key()==='reset-display'&&snapshot.gameOptions.wide===4,'cancel display reset');
+    await tap(16);await tap(2);await tap(16);
+    check(key()==='fps120'&&Object.entries(defaultDisplay).every(([k,v])=>snapshot.gameOptions[k]===v) &&
+      snapshot.gameOptions.music===95&&snapshot.gameOptions.sfx===90,'display reset preserves audio');
     await tap(32);await tap(32);check(key()==='options','restore home selection');
     const old=epoch;
     game=true;dispatchEvent(new Event('blur'));await wait(4);

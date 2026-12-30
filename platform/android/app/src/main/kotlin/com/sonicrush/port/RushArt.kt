@@ -163,6 +163,10 @@ internal class RushBackdrop(context: Context, private val art: RushArt) : View(c
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
+        if (h > w) {
+            drawPortrait(canvas, w, h)
+            return
+        }
         val mid = w / 2
         val unit = min(w / 384, h / 192)
         canvas.drawColor(Color.WHITE)
@@ -261,6 +265,78 @@ internal class RushBackdrop(context: Context, private val art: RushArt) : View(c
         art.label(canvas, "SONIC RUSH", mid, railY, 98 * unit, unit * 7, Color.WHITE)
         art.label(canvas, status, mid * 1.55f, h - railY, mid * .69f, unit * 5.4f, GOLD)
         art.label(canvas, footer, mid * .55f, h - railY, mid * .85f, unit * 5.4f, Color.WHITE)
+    }
+
+    private fun drawPortrait(canvas: Canvas, w: Float, h: Float) {
+        val split = h * .285f
+        val unit = min(w / 192f, h / 384f)
+        canvas.drawColor(Color.WHITE)
+        val image = if (useBlaze) art.blaze else art.sonic
+        if (image != null) {
+            val scale = maxOf(w / image.width, split / image.height)
+            val scaledW = image.width * scale
+            val scaledH = image.height * scale
+            val x = (w - scaledW) * .45f
+            val y = (split - scaledH) * .22f
+            canvas.save()
+            canvas.clipRect(0f, 0f, w, split)
+            art.blit(canvas, image, RectF(x, y, x + scaledW, y + scaledH))
+            canvas.restore()
+        } else {
+            paint.color = 0xff0756d4.toInt()
+            canvas.drawRect(0f, 0f, w, split, paint)
+        }
+        art.stripes?.let { art.blit(canvas, it, RectF(0f, split, w, h)) }
+        // Horizontal cyan sawtooth divider between top title art and bottom menu panel.
+        for ((offset, color) in listOf(5 to CYAN, 0 to 0xff00a3eb.toInt())) {
+            val path = Path()
+            path.moveTo(0f, split + 6 * unit)
+            var x = 0f
+            while (x < w + 16 * unit) {
+                path.lineTo(x, split - (5 + offset) * unit)
+                path.lineTo(x + 8 * unit, split - offset * unit)
+                x += 16 * unit
+            }
+            path.lineTo(w + 16 * unit, split + 6 * unit)
+            path.close()
+            paint.color = color
+            canvas.drawPath(path, paint)
+        }
+        if (showLogo) {
+            if (art.logo != null) {
+                val logoWidth = min(w * .72f, split * 1.45f)
+                val logoH = logoWidth * .416f
+                val left = (w - logoWidth) / 2f
+                val bottom = split - 10 * unit
+                art.blit(canvas, art.logo, RectF(left, bottom - logoH, left + logoWidth, bottom),
+                    Rect(7, 26, 249, 127))
+            } else if (art.mark == null) {
+                art.label(canvas, "SONIC RUSH", w * .5f, split * .52f, w * .84f, 13 * unit, GOLD, INK)
+            }
+        }
+        for (bottom in listOf(false, true)) {
+            canvas.save()
+            if (bottom) canvas.scale(1f, -1f, 0f, h / 2)
+            paint.color = 0xff062991.toInt()
+            canvas.drawRect(0f, 0f, w, 9 * unit, paint)
+            val rail = Path().apply {
+                moveTo(0f, 9 * unit)
+                lineTo(9 * unit, 9 * unit)
+                lineTo(14 * unit, 4 * unit)
+                lineTo(w - 14 * unit, 4 * unit)
+                lineTo(w - 9 * unit, 9 * unit)
+                lineTo(w, 9 * unit)
+                lineTo(w, 16 * unit)
+                lineTo(0f, 16 * unit)
+                close()
+            }
+            paint.color = BLUE
+            canvas.drawPath(rail, paint)
+            canvas.restore()
+        }
+        val railY = 10 * unit
+        art.label(canvas, "SONIC RUSH", w / 2f, railY, 98 * unit, unit * 6.5f, Color.WHITE)
+        art.label(canvas, status, w / 2f, h - railY, w * .85f, unit * 5.4f, GOLD)
     }
 }
 
@@ -405,15 +481,15 @@ internal class RushSwitch(context: Context, private val art: RushArt, checked: B
     }
 }
 
-/** A three-state button with the same frame and focus colors as the display switches. */
-internal class RushLayoutButton(context: Context, private val art: RushArt,
+/** Cycles through named choices using the same frame and focus colors as the switches. */
+internal class RushChoiceButton(context: Context, private val art: RushArt, private val caption: String,
                                 private var label: String, next: () -> String) : View(context) {
     init {
         isFocusable = true
-        contentDescription = "Dual screen, $label"
+        contentDescription = "$caption, $label"
         setOnClickListener {
             label = next()
-            contentDescription = "Dual screen, $label"
+            contentDescription = "$caption, $label"
             invalidate()
         }
     }
@@ -436,7 +512,7 @@ internal class RushLayoutButton(context: Context, private val art: RushArt,
         canvas.drawRect(gap, h / 2, w - gap, h - gap, p)
         p.color = INK
         canvas.drawRect(w * .49f, gap * 2, w - gap * 2, h - gap * 2, p)
-        art.label(canvas, "DUAL SCREEN", w * .244f, h / 2, w * .44f, h * .29f, Color.WHITE, INK)
+        art.label(canvas, caption, w * .244f, h / 2, w * .44f, h * .29f, Color.WHITE, INK)
         art.label(canvas, label, w * .734f, h / 2, w * .44f, h * .24f, GOLD)
     }
 }

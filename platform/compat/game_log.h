@@ -1,6 +1,7 @@
 #ifndef SRPC_GAME_LOG_H
 #define SRPC_GAME_LOG_H
 #include <stdio.h>
+#include "rush_display.h"
 /* PC and Android per-pass viewport. Zero selects the whole drawable. */
 int srpc_dual_requested(void);
 void srpc_screen(int slot);

@@ -333,6 +333,12 @@ void ui_face_release(void) {
 void ui_draw_tr(void) {
     int i, n = sort_quads();
     float z = 100.0f;
+    float left = g_view_w > 640.0f ? g_view_x : 0.0f;
+    float width = g_view_w > 640.0f ? g_view_w : 640.0f;
+    float top = g_view_h > 480.0f ? g_view_y : 0.0f;
+    float height = g_view_h > 480.0f ? g_view_h : 480.0f;
+    float bot_ofs = (top + height) - 480.0f;
+    float inset = srpc_hud_position ? left + 16.0f : 32.0f;
     s16 b;
     /* StageTitleCardPlayer_Draw: the player close-up (3D BG0) lies between the title card BG
      * and the title card sprites; it is drawn in the opaque lists with depth in (UI_TC_MODEL_Z0,
@@ -344,6 +350,7 @@ void ui_draw_tr(void) {
         gap = ui_results_model(NULL, NULL, NULL, NULL, NULL, NULL);
     for (i = 0; i < n; i++, z += 0.01f) {
         const UiQuad *q = sorted[i];
+        UiQuad adjusted;
         const UiRes *r;
         const Texture *t;
         SprAtlas *a;
@@ -352,8 +359,44 @@ void ui_draw_tr(void) {
             z += UI_TC_GAP;
             gap = 0;
         }
+        if (q->space != UI_SP_SCREEN && q->layer <= UI_LAYER_NAVI) {
+            adjusted = *q;
+            if (!ui_hud_transform(&adjusted, srpc_hud_scale, srpc_hud_mode, inset))
+                continue;
+            if (q->space == UI_SP_WORLD) {
+                adjusted.x = VIEW_OX + (q->x - g_cam_x) * VIEW_SCALE;
+                adjusted.y = VIEW_OY + (q->y - g_cam_y) * VIEW_SCALE;
+                adjusted.w *= VIEW_SCALE;
+                adjusted.h *= VIEW_SCALE;
+            } else if (g_view_h > 480.0f) {
+                switch (q->space) {
+                case UI_SP_HUD_TL:
+                case UI_SP_HUD_CLOCK:
+                case UI_SP_HUD_TR:
+                case UI_SP_HUD_TC:
+                case UI_SP_NAVI_MSG:
+                case UI_SP_NAVI_FACE:
+                    adjusted.y += top;
+                    break;
+                case UI_SP_HUD_BL:
+                case UI_SP_HUD_STAR:
+                case UI_SP_HUD_LIVES:
+                case UI_SP_HUD_LAPS:
+                case UI_SP_NAVI_B:
+                case UI_SP_HUD_BR:
+                    adjusted.y += bot_ofs;
+                    break;
+                default:
+                    break;
+                }
+            }
+            q = &adjusted;
+        }
         if (q->tex < 0) {
-            draw_rect_screen(NULL, PVR_LIST_TR_POLY, q->x, q->y, q->w, q->h, 0, 0, 0, 0, z, q->argb);
+            int cover = q->x == 0 && q->y == 0 && q->w == 640 && q->h == 480;
+            draw_rect_screen(NULL, PVR_LIST_TR_POLY, cover ? left : q->x, cover ? top : q->y,
+                             cover ? width : q->w, cover ? height : q->h,
+                             0, 0, 0, 0, z, q->argb);
             continue;
         }
         if (q->tex == UI_TEX_FACE) {
@@ -399,7 +442,7 @@ void ui_draw_tr(void) {
         u32 a = (u32)((b < 0 ? -b : b) * 255 / 16);
         if (a > 255)
             a = 255;
-        draw_rect_screen(NULL, PVR_LIST_TR_POLY, 0, 0, 640, 480, 0, 0, 0, 0, 200.0f + UI_TC_GAP,
+        draw_rect_screen(NULL, PVR_LIST_TR_POLY, left, top, width, height, 0, 0, 0, 0, 200.0f + UI_TC_GAP,
                          a << 24 | (b > 0 ? 0xffffff : 0));
     }
 }

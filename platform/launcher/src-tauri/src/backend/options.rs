@@ -31,12 +31,24 @@ pub struct GameOptions {
     sfx: u8,
     #[serde(default = "default_gamepad")]
     gamepad: [u8; 9],
-    #[serde(default)]
+    // Keep the existing 1.1 display keys at the top level of gameOptions.
+    #[serde(flatten)]
+    display: DisplaySettings,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct DisplaySettings {
     fps120: bool,
-    #[serde(default)]
     dual_screen: bool,
-    #[serde(default)]
     stacked_screens: bool,
+    wide: u8,
+    camera: u8,
+    zoom: u8,
+    boss_zoom: u8,
+    hud_scale: u8,
+    hud_position: u8,
+    hud_mode: u8,
 }
 
 impl Default for GameOptions {
@@ -46,10 +58,61 @@ impl Default for GameOptions {
             music: 100,
             sfx: 100,
             gamepad: default_gamepad(),
+            display: DisplaySettings::default(),
+        }
+    }
+}
+
+impl Default for DisplaySettings {
+    fn default() -> Self {
+        Self {
             fps120: false,
             dual_screen: false,
             stacked_screens: false,
+            wide: 0,
+            camera: 0,
+            zoom: 125,
+            boss_zoom: 100,
+            hud_scale: 100,
+            hud_position: 0,
+            hud_mode: 0,
         }
+    }
+}
+
+impl DisplaySettings {
+    fn validate(&self) -> Result<()> {
+        if self.wide > 4
+            || self.camera > 2
+            || !matches!(self.zoom, 100 | 125 | 150 | 175 | 200)
+            || !matches!(self.boss_zoom, 100 | 110 | 125)
+            || !matches!(self.hud_scale, 75 | 100 | 125 | 150 | 175 | 200)
+            || self.hud_position > 1
+            || self.hud_mode > 2
+        {
+            return Err("Choose a supported display setting.".into());
+        }
+        Ok(())
+    }
+
+    fn configure(&self, game: &mut Command) {
+        let dual_mode = match (self.dual_screen, self.stacked_screens) {
+            (false, _) => "0",
+            (true, false) => "1",
+            (true, true) => "2",
+        };
+        game.env("RUSH_120FPS", if self.fps120 { "1" } else { "0" })
+            .env("RUSH_DUAL_SCREEN", dual_mode)
+            .env(
+                "RUSH_WIDE",
+                if self.dual_screen { 0 } else { self.wide }.to_string(),
+            )
+            .env("RUSH_CAMERA", self.camera.to_string())
+            .env("RUSH_ZOOM", self.zoom.to_string())
+            .env("RUSH_BOSS_ZOOM", self.boss_zoom.to_string())
+            .env("RUSH_HUD_SCALE", self.hud_scale.to_string())
+            .env("RUSH_HUD_POSITION", self.hud_position.to_string())
+            .env("RUSH_HUD_MODE", self.hud_mode.to_string());
     }
 }
 
@@ -66,6 +129,7 @@ pub(super) fn load<'de, D: Deserializer<'de>>(
 
 impl GameOptions {
     pub(super) fn validate(&self) -> Result<()> {
+        self.display.validate()?;
         if self.gamepad.iter().any(|&a| a >= 7) || !(0..7).all(|a| self.gamepad.contains(&a)) {
             return Err("Keep a gamepad button assigned to each action.".into());
         }
@@ -106,15 +170,9 @@ impl GameOptions {
             .map(u8::to_string)
             .collect::<Vec<_>>()
             .join(",");
-        let dual_mode = match (self.dual_screen, self.stacked_screens) {
-            (false, _) => "0",
-            (true, false) => "1",
-            (true, true) => "2",
-        };
+        self.display.configure(game);
         game.env("RUSH_KEYBOARD", keys)
             .env("RUSH_GAMEPAD", gamepad)
-            .env("RUSH_120FPS", if self.fps120 { "1" } else { "0" })
-            .env("RUSH_DUAL_SCREEN", dual_mode)
             .env("RUSH_MUSIC_VOLUME", self.music.to_string())
             .env("RUSH_SFX_VOLUME", self.sfx.to_string());
     }
@@ -131,13 +189,26 @@ mod tests {
         let (root, _) = isolated("first-display");
         assert!(!root.0.join("launcher.json").exists());
         let app = Launcher::from_dir(&root.0);
-        assert!(!app.game_options.dual_screen);
-        assert!(!app.game_options.stacked_screens);
+        assert_eq!(app.game_options.display, DisplaySettings::default());
         fs::write(root.0.join(executable("sonicrush")), "").unwrap();
         let game = app.game_command().unwrap();
-        assert!(game.get_envs().any(|(key, value)| {
-            key == "RUSH_DUAL_SCREEN" && value == Some(std::ffi::OsStr::new("0"))
-        }));
+        for (name, expected) in [
+            ("RUSH_DUAL_SCREEN", "0"),
+            ("RUSH_WIDE", "0"),
+            ("RUSH_CAMERA", "0"),
+            ("RUSH_ZOOM", "125"),
+            ("RUSH_BOSS_ZOOM", "100"),
+            ("RUSH_HUD_SCALE", "100"),
+            ("RUSH_HUD_POSITION", "0"),
+            ("RUSH_HUD_MODE", "0"),
+        ] {
+            assert!(
+                game.get_envs().any(|(key, value)| {
+                    key == name && value == Some(std::ffi::OsStr::new(expected))
+                }),
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -147,8 +218,18 @@ mod tests {
             music: 0,
             sfx: 67,
             gamepad: [2, 1, 0, 3, 4, 5, 0, 5, 6],
-            fps120: true,
-            dual_screen: true,
+            display: DisplaySettings {
+                fps120: true,
+                dual_screen: true,
+                wide: 3,
+                camera: 2,
+                zoom: 175,
+                boss_zoom: 110,
+                hud_scale: 75,
+                hud_position: 1,
+                hud_mode: 2,
+                ..DisplaySettings::default()
+            },
             ..GameOptions::default()
         };
         options.keys[0] = [225, 4, 0];
@@ -174,6 +255,14 @@ mod tests {
         assert_eq!(env("RUSH_GAMEPAD"), "2,1,0,3,4,5,0,5,6");
         assert_eq!(env("RUSH_120FPS"), "1");
         assert_eq!(env("RUSH_DUAL_SCREEN"), "1");
+        assert_eq!(env("RUSH_WIDE"), "0");
+        assert_eq!(app.game_options.display.wide, 3);
+        assert_eq!(env("RUSH_CAMERA"), "2");
+        assert_eq!(env("RUSH_ZOOM"), "175");
+        assert_eq!(env("RUSH_BOSS_ZOOM"), "110");
+        assert_eq!(env("RUSH_HUD_SCALE"), "75");
+        assert_eq!(env("RUSH_HUD_POSITION"), "1");
+        assert_eq!(env("RUSH_HUD_MODE"), "2");
         assert_eq!(
             env("RUSH_KEYBOARD"),
             "225,4,0,79,7,0,82,26,0,81,22,0,29,44,13,27,80,14,6,15,0,25,12,0,40,0,0,20,24,0,8,18,0"
@@ -201,6 +290,13 @@ mod tests {
         assert_eq!(saved["fps120"], false);
         assert_eq!(saved["dualScreen"], false);
         assert_eq!(saved["stackedScreens"], false);
+        assert_eq!(saved["wide"], 0);
+        assert_eq!(saved["camera"], 0);
+        assert_eq!(saved["zoom"], 125);
+        assert_eq!(saved["bossZoom"], 100);
+        assert_eq!(saved["hudScale"], 100);
+        assert_eq!(saved["hudPosition"], 0);
+        assert_eq!(saved["hudMode"], 0);
     }
 
     #[test]
@@ -209,7 +305,7 @@ mod tests {
         json["dualScreen"] = true.into();
         json.as_object_mut().unwrap().remove("stackedScreens");
         let old: GameOptions = serde_json::from_value(json).unwrap();
-        assert!(old.dual_screen && !old.stacked_screens);
+        assert!(old.display.dual_screen && !old.display.stacked_screens);
         for (dual_screen, stacked_screens, expected) in [
             (false, false, "0"),
             (true, false, "1"),
@@ -217,10 +313,10 @@ mod tests {
             (false, true, "0"),
         ] {
             let mut game = Command::new("sonicrush");
-            GameOptions {
+            DisplaySettings {
                 dual_screen,
                 stacked_screens,
-                ..old
+                ..old.display
             }
             .configure(&mut game);
             let value = game
@@ -230,6 +326,26 @@ mod tests {
                 .and_then(|value| value.to_str());
             assert_eq!(value, Some(expected));
         }
+    }
+
+    #[test]
+    fn display_validation_checks_each_option_before_saving() {
+        let (root, mut app) = isolated("invalid-display");
+        for (key, invalid) in [
+            ("wide", 5),
+            ("camera", 3),
+            ("zoom", 110),
+            ("bossZoom", 150),
+            ("hudScale", 99),
+            ("hudPosition", 2),
+            ("hudMode", 3),
+        ] {
+            let mut settings = serde_json::to_value(GameOptions::default()).unwrap();
+            settings[key] = invalid.into();
+            let options = serde_json::from_value(settings).unwrap();
+            assert!(app.set_game_options(options).is_err(), "{key}");
+        }
+        assert!(!root.0.join("launcher.json").exists());
     }
 
     #[test]

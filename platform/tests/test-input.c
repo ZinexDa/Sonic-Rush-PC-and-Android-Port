@@ -17,6 +17,7 @@ static Uint32 mock_ticks;
 #define SDL_GetKeyboardState(count) keys
 #define SDL_GetTicks() mock_ticks
 #include "../input_sdl.c"
+RushDisplay srpc_display;
 #undef SDL_JoystickGetDeviceInstanceID
 #undef SDL_GetKeyboardState
 #undef SDL_GetTicks

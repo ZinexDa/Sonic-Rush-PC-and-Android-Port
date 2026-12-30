@@ -1,6 +1,7 @@
 package com.sonicrush.port
 
 import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.view.InputDevice
@@ -27,6 +28,7 @@ class SonicRushActivity : SDLActivity() {
     private var overlay: TouchOverlayView? = null
     private var saveLock: Closeable? = null
     private var userTouchEnabled = true
+    private var wantsFastDisplay = false
 
     // Android's device list can contain TV remotes or sensors which aren't usable
     // controllers. SDL may also process a USB/Bluetooth removal after the system
@@ -34,7 +36,9 @@ class SonicRushActivity : SDLActivity() {
     private val syncOverlay = object : Runnable {
         override fun run() {
             val view = overlay ?: return
-            view.controlsVisible = userTouchEnabled && nativeHasGamepad() == 0
+            val visible = userTouchEnabled && nativeHasGamepad() == 0
+            view.controlsVisible = visible
+            runCatching { nativeSetTouchVisible(if (visible) 1 else 0) }
             if (userTouchEnabled) view.postDelayed(this, 400)
         }
     }
@@ -98,10 +102,11 @@ class SonicRushActivity : SDLActivity() {
         SDLActivity.nativeSetenv("RUSH_SFX_VOLUME", audio.sfx.toString())
         SDLActivity.nativeSetenv("RUSH_GAMEPAD", settings.gamepad.csv)
         val display = settings.displaySettings
-        SDLActivity.nativeSetenv("RUSH_120FPS", if (display.fps120) "1" else "0")
-        SDLActivity.nativeSetenv("RUSH_DUAL_SCREEN", display.dualMode.toString())
-        runCatching { nativeSetFillScreen(if (display.fill) 1 else 0) }
-        if (display.fps120) requestFastDisplay()
+        for ((key, value) in display.nativeOptions()) SDLActivity.nativeSetenv(key, value)
+        runCatching { nativeSetFillScreen(if (display.useFill) 1 else 0) }
+        runCatching { nativeSetTouchVisible(if (userTouchEnabled) 1 else 0) }
+        wantsFastDisplay = display.fps120
+        if (wantsFastDisplay) requestFastDisplay()
 
         val touchView = TouchOverlayView(this, settings.touchLayout()) { mask ->
             runCatching { nativeSetTouchMask(mask) }
@@ -147,6 +152,12 @@ class SonicRushActivity : SDLActivity() {
         } finally {
             saveLock?.close()
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyImmersiveMode()
+        if (wantsFastDisplay) requestFastDisplay()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -199,6 +210,9 @@ class SonicRushActivity : SDLActivity() {
 
         @JvmStatic
         private external fun nativeSetFillScreen(fill: Int)
+
+        @JvmStatic
+        private external fun nativeSetTouchVisible(visible: Int)
 
         @JvmStatic
         private external fun nativeHasGamepad(): Int

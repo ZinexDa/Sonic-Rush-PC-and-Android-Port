@@ -53,11 +53,15 @@ The game and launcher load the included [SDL GameControllerDB](https://github.co
 
 ## Display
 
-Both settings under **OPTIONS → DISPLAY** are off by default. **120 FPS** enables experimental high frame rate rendering while game logic stays at 60 Hz. Actual frame rate depends on the device and display.
+Open **OPTIONS → DISPLAY**. On Windows, use Left and Right to adjust a setting, or select a row to cycle forward. Changes save automatically and apply the next time you start the game. **DEFAULTS** resets the screen layout, frame rate, camera and HUD, keeping your controls and audio.
 
-Select **DUAL SCREEN** to cycle through **OFF**, **SIDE BY SIDE** and **STACKED**. This changes how the two screens appear in stages. The Android game stays in landscape even when the screens are stacked.
+- **WIDESCREEN** shows more of a regular stage. Choose **AUTO** to follow the window up to 21:9, or choose **16:9**, **16:10** or **21:9**. **OFF** keeps the original 4:3 layout.
+- **DUAL SCREEN** shows both DS views **SIDE BY SIDE** or **STACKED** in regular stages. It takes priority over Widescreen. Set Dual Screen to **OFF** to return to the saved single-screen layout. Both settings start off.
+- **CAMERA** offers **ADAPTIVE**, **DS** and **CENTER** modes. Higher **STAGE ZOOM** values show more of the level (1.00× to 2.00×, default 1.25×). **BOSS ZOOM** has a separate range of 1.00× to 1.25× for supported fights.
+- **HUD** adjusts the size and placement of stage counters independently of the camera. **CLASSIC** keeps counters in the central 4:3 area and **EDGES** moves them to the sides. Choose **FULL**, **MINIMAL** for rings and boost, or **HIDDEN**. Required prompts and boss health remain visible.
+- **120 FPS** enables experimental high frame rate rendering while game logic stays at 60 Hz. Actual frame rate depends on the device and display. It starts off.
 
-On Android, **FILL SCREEN** is also in this menu. Select **DONE**, then **SAVE** in Options. Windows saves changes automatically. Start the game again to use the new settings.
+On Android, **FILL SCREEN** stretches the classic single view. The game stays in landscape even when the screens are stacked. Select **DONE**, then **SAVE** in Options.
 
 ## Keyboard and audio
 

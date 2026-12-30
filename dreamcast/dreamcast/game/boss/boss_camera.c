@@ -9,6 +9,9 @@
 #include <string.h>
 #include <stddef.h>
 #include "boss_internal.h"
+#ifdef SRDC_PLATFORM_PREFIX_H
+#include "rush_display.h"
+#endif
 
 BossCamera data_ov000_0236a444;
 #define CAM data_ov000_0236a444
@@ -325,6 +328,11 @@ void boss_camera(dcm_camera_t *c) {
         s_view_rot[2 * 3 + i] = c->view.m[i][2];
     }
     cot = (float)COS(CAM.unk4) / (float)SIN(CAM.unk4);
+#ifdef SRDC_PLATFORM_PREFIX_H
+    /* Apply the same optical field to arena meshes, player, 3D sprites
+     * and effect attachment points. Leave DS fixed-point camera state alone. */
+    if (srpc_boss_view > 100) cot *= 100.0f / srpc_boss_view;
+#endif
     n = CAM.unk8 / 4096.0f;
     f = CAM.unkC / 4096.0f;
     aspect = CAM.unk10 / 4096.0f;

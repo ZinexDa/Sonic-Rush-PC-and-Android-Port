@@ -208,25 +208,90 @@ function assign() {
   panel.append(grid, button('CANCEL', 'cancel-pad', returnHome));
 }
 
+function saveDisplay(changes, focus) {
+  call('set_game_options', {options: {...state.gameOptions, ...changes}}, focus);
+}
+
+function displayHelp(title, text, note) {
+  details.hidden = false;
+  details.replaceChildren(el('strong', '', title), el('p', '', text));
+  if (note) details.append(el('p', '', note));
+}
+
+// Click or confirm to advance. Left and right step through the same list
+// without moving focus or discarding settings for the other screen layout.
+function displayRow(key, label, labels, index, select, help) {
+  const locked = state.gameOptions.dualScreen && ['wide', 'camera', 'zoom'].includes(key);
+  const step = delta => select((index + delta + labels.length) % labels.length);
+  const value = locked ? (key === 'wide' ? 'OFF' : 'DUAL') : labels[index];
+  const indicator = el('span', 'screen-layout', value);
+  const row = button(label, key, event => {
+    const box = indicator.getBoundingClientRect();
+    const previous = event.target === indicator && event.clientX < box.left + box.width / 2;
+    step(previous ? -1 : 1);
+  }, 'tool mod-switch', label + ' · ' + value);
+  row.append(indicator);
+  row.disabled = locked;
+  row.changeSetting = step;
+  row.onfocus = () => displayHelp(label, help, 'Use Left or Right to change the value. Changes save automatically.');
+  panel.append(row);
+}
+
+function displaySetting(key, label, labels, help, values = labels.map((_, i) => i)) {
+  displayRow(key, label, labels, values.indexOf(state.gameOptions[key]),
+    index => saveDisplay({[key]: values[index]}, key), help);
+}
+
 function display() {
   $('#heading').textContent = 'DISPLAY';
-  details.hidden = false;
-  details.replaceChildren(el('strong', '', '120 FPS'),
-    el('p', '', 'Experimental. Actual frame rate depends on your display and hardware.'),
-    el('strong', '', 'DUAL SCREEN'),
-    el('p', '', 'Select to cycle through Off, Side by side and Stacked in stages. Changes save automatically for the next game.'));
   const {fps120, dualScreen, stackedScreens} = state.gameOptions;
-  panel.append(modSwitch('fps120', fps120, () => {
-    call('set_game_options', {options: {...state.gameOptions, fps120: !fps120}}, 'fps120');
-  }, '120 FPS', '120 FPS'));
+  const toggle = () => saveDisplay({fps120: !fps120}, 'fps120');
+  const fps = modSwitch('fps120', fps120, toggle, '120 FPS', '120 FPS');
+  fps.changeSetting = toggle;
+  fps.onfocus = () => displayHelp('120 FPS',
+    'Experimental. Smoother motion on supported displays. Game logic stays at 60 Hz.',
+    'Display changes save automatically for the next game.');
+  panel.append(fps);
   const mode = !dualScreen ? 0 : stackedScreens ? 2 : 1;
-  const label = ['OFF', 'SIDE BY SIDE', 'STACKED'][mode];
-  const layout = button('DUAL SCREEN', 'dualScreen', () => {
-    const options = {...state.gameOptions, dualScreen: mode !== 2, stackedScreens: mode === 1};
-    call('set_game_options', {options}, 'dualScreen');
-  }, 'tool mod-switch', 'Dual screen · ' + label + ' · Select to change layout');
-  layout.append(el('span', 'screen-layout', label));
-  panel.append(layout);
+  displayRow('dualScreen', 'DUAL SCREEN', ['OFF', 'SIDE BY SIDE', 'STACKED'], mode,
+    next => saveDisplay({dualScreen: next !== 0, stackedScreens: next === 2}, 'dualScreen'),
+    'Show both DS screens in regular stages. Turn Dual Screen off to restore Widescreen and camera settings.');
+  displaySetting('wide', 'WIDESCREEN', ['OFF', 'AUTO', '16:9', '16:10', '21:9'],
+    dualScreen ? 'Turn Dual Screen off to use Widescreen. Your preferred aspect ratio stays saved.' :
+      'See more of each regular stage. Auto follows your window up to 21:9. Off keeps the classic 4:3 view.');
+  choice('CAMERA', 'camera', () => go('camera')).onfocus = () =>
+    displayHelp('CAMERA', dualScreen ? 'Turn Dual Screen off to adjust stage framing. Boss Zoom stays available.' :
+      'Choose how the camera follows you. Set the view distance for stages and bosses separately.');
+  choice('HUD', 'hud', () => go('hud')).onfocus = () =>
+    displayHelp('HUD', 'Adjust the size, position and visibility of counters in stages and boss fights.');
+  choice('DEFAULTS', 'reset-display', () => {
+    message('RESET DISPLAY?', 'Restore the original screen, frame rate, camera and HUD settings?',
+      [['CANCEL'], ['RESET', () => saveDisplay(state.defaultDisplay, 'fps120')]]);
+  }).onfocus = () => displayHelp('DISPLAY DEFAULTS',
+    'Restore the original display, camera and HUD settings. Your controls and audio stay the same.');
+}
+
+function camera() {
+  $('#heading').textContent = 'CAMERA';
+  displaySetting('camera', 'MODE', ['ADAPTIVE', 'DS', 'CENTER'],
+    'Adaptive looks ahead as you move. DS follows the original screen. Center keeps the player near the middle.');
+  const zoom = (key, label, values, help) =>
+    displaySetting(key, label, values.map(n => (n / 100).toFixed(2) + 'X'), help, values);
+  zoom('zoom', 'STAGE ZOOM', [100, 125, 150, 175, 200],
+    'Higher values show more of the stage and make the player smaller. The default is 1.25X.');
+  zoom('bossZoom', 'BOSS ZOOM', [100, 110, 125],
+    'Choose how much of the arena you see in supported boss fights. The default is 1.00X.');
+}
+
+function hud() {
+  $('#heading').textContent = 'HUD';
+  const sizes = [75, 100, 125, 150, 175, 200];
+  displaySetting('hudScale', 'SCALE', sizes.map(n => n + '%'),
+    'Resize the counters independently of the camera. Large elements shrink to fit when needed.', sizes);
+  displaySetting('hudPosition', 'POSITION', ['CLASSIC', 'EDGES'],
+    'Classic keeps the counters in the central 4:3 area. Edges moves them to the sides of the view.');
+  displaySetting('hudMode', 'VISIBILITY', ['FULL', 'MINIMAL', 'HIDDEN'],
+    'Minimal keeps rings and boost. Hidden removes the counters. Essential prompts and boss health stay visible.');
 }
 
 function audio() {
@@ -267,6 +332,7 @@ function audio() {
 }
 
 function navigateOptions(current, vertical, delta) {
+  if (!vertical && current.changeSetting) return current.changeSetting(delta);
   if (view === 'keyboard') {
     const row = Number(current.dataset.row ?? actions.length);
     const column = Number(current.dataset.column ?? 0);
@@ -280,7 +346,7 @@ function navigateOptions(current, vertical, delta) {
     current.oninput();
     return;
   }
-  const controls = [...panel.querySelectorAll('input,button')];
+  const controls = [...panel.querySelectorAll('input:enabled,button:enabled')];
   const next = (controls.indexOf(current) + delta + controls.length) % controls.length;
   focusItem(controls[next].dataset.key);
 }

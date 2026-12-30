@@ -25,7 +25,7 @@ internal class TouchEditor(
     context: Context,
     private val art: RushArt,
     layout: TouchLayout,
-    private val fill: Boolean,
+    private val screen: DisplaySettings,
     done: (TouchLayout) -> Unit
 ) : FrameLayout(context) {
     private val preview = TouchOverlayView(context, layout)
@@ -38,8 +38,9 @@ internal class TouchEditor(
     private var testing = false
     private var beforeMove: TouchLayout? = null
     private val actions = LinearLayout(context)
+    private val portrait get() = height > width
     private val size = slider(Placement.MAX_SIZE - Placement.MIN_SIZE) { value ->
-        preview.controls = preview.controls.resize(key, value + Placement.MIN_SIZE)
+        preview.controls = preview.controls.resize(key, value + Placement.MIN_SIZE, portrait)
         updateLabels()
     }
     private val opacity = slider(90) { value ->
@@ -80,7 +81,7 @@ internal class TouchEditor(
                 LinearLayout.LayoutParams(0, -1, 1f))
         }
         action("RESET") {
-            preview.controls = TouchLayout()
+            preview.controls = preview.controls.reset(portrait).copy(opacity = 55)
             key = Control.PAD
             showPanel()
         }
@@ -117,7 +118,7 @@ internal class TouchEditor(
     }
 
     private fun updateLabels() {
-        sizeText.text = "${key.label} SIZE   ${preview.controls[key].size}%"
+        sizeText.text = "${key.label} SIZE   ${preview.controls.get(key, portrait).size}%"
         opacityText.text = "ALL BUTTONS   •   OPACITY   ${preview.controls.opacity}%"
         size.contentDescription = sizeText.text
         opacity.contentDescription = opacityText.text
@@ -130,7 +131,7 @@ internal class TouchEditor(
         panel.visibility = VISIBLE
         edit.visibility = GONE
         preview.selected = key
-        size.progress = preview.controls[key].size - Placement.MIN_SIZE
+        size.progress = preview.controls.get(key, portrait).size - Placement.MIN_SIZE
         opacity.progress = preview.controls.opacity - 10
         updateLabels()
         if (!isInTouchMode && !panel.hasFocus()) size.requestFocus()
@@ -188,7 +189,7 @@ internal class TouchEditor(
             }
             PadAction.LEFT, PadAction.RIGHT -> when (focused) {
                 size -> {
-                    preview.controls = preview.controls.resize(key, preview.controls[key].size + 5 * dx)
+                    preview.controls = preview.controls.resize(key, preview.controls.get(key, portrait).size + 5 * dx, portrait)
                     showPanel()
                 }
                 opacity -> {
@@ -259,10 +260,19 @@ internal class TouchEditor(
         return true
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0 && h > 0 && ((w > h) != (oldw > oldh))) {
+            size.progress = preview.controls.get(key, h > w).size - Placement.MIN_SIZE
+            updateLabels()
+        }
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val h = MeasureSpec.getSize(heightMeasureSpec)
-        val unit = min(w / 1.6f, h.toFloat())
+        val isTall = h > w
+        val unit = if (isTall) min(w * 1.04f, h * .55f) else min(w / 1.6f, h.toFloat())
         panel.layoutParams.width = (unit * .85f).roundToInt()
         panel.layoutParams.height = (unit * .62f).roundToInt()
         val padding = (unit * .022f).roundToInt()
@@ -274,27 +284,61 @@ internal class TouchEditor(
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
-    // Show the actual game viewport so controls can be moved into the side bars.
+    // Preview letterboxing, pillarboxing and Seamless Portrait framing while keeping the full device touchable.
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(Color.BLACK)
-        val side = if (fill) 0f else maxOf(0f, (width - height * 4f / 3) / 2)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val left: Float
+        val top: Float
+        val right: Float
+        val bottom: Float
+        if (h > w) {
+            val aspect = if (screen.dualMode == 1) 8f / 3 else 2f / 3
+            val scale = min(w / aspect, h)
+            val vpW = aspect * scale
+            val vpH = scale
+            left = (w - vpW) / 2f
+            right = left + vpW
+            val topPad = h * .038f
+            val deckH = w * .62f
+            val avail = h - topPad - deckH
+            top = when {
+                avail >= vpH -> topPad + (avail - vpH) / 2f
+                h - vpH >= topPad -> topPad
+                else -> (h - vpH) / 2f
+            }
+            bottom = top + vpH
+        } else {
+            val aspect = screen.previewAspect(w / h)
+            val side = maxOf(0f, (w - h * aspect) / 2f)
+            val vpad = maxOf(0f, (h - w / aspect) / 2f)
+            left = side
+            right = w - side
+            top = vpad
+            bottom = h - vpad
+        }
         canvas.save()
-        canvas.clipRect(side, 0f, width - side, height.toFloat())
+        canvas.clipRect(left, top, right, bottom)
         canvas.drawColor(0xff063285.toInt())
-        val cell = (height / 18f).coerceAtLeast(1f)
+        val cell = ((bottom - top) / 18f).coerceAtLeast(1f)
         grid.color = 0xff114498.toInt()
-        var x = side
-        while (x < width - side) {
-            canvas.drawLine(x, 0f, x, height.toFloat(), grid)
+        var x = left
+        while (x < right) {
+            canvas.drawLine(x, top, x, bottom, grid)
             x += cell
         }
-        for (i in 1..17) canvas.drawLine(side, i * cell, width - side, i * cell, grid)
+        for (i in 1..17) canvas.drawLine(left, top + i * cell, right, top + i * cell, grid)
+        if (screen.dualMode == 1) canvas.drawRect((left + right) / 2f - 1, top, (left + right) / 2f + 1, bottom,
+            grid.apply { color = Color.BLACK })
+        if (screen.dualMode == 2) canvas.drawRect(left, (top + bottom) / 2f - 1, right, (top + bottom) / 2f + 1,
+            grid.apply { color = Color.BLACK })
+        canvas.restore()
         if (!testing && panel.visibility != VISIBLE && grabbed == null) {
             val label = if (beforeMove != null) "MOVE ${key.label}   A APPLY   B CANCEL" else "TAP TO SHOW PANEL"
-            art.label(canvas, label, width / 2f, height * .93f,
-                width * .54f, height * .026f, Color.WHITE)
+            art.label(canvas, label, w / 2f, h * .93f,
+                w * .54f, min(w, h) * .045f, Color.WHITE)
         }
-        canvas.restore()
     }
 }
 

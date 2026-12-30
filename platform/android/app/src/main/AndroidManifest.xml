@@ -20,7 +20,7 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode"
             android:exported="true"
             android:launchMode="singleTop"
-            android:screenOrientation="sensorLandscape">
+            android:screenOrientation="fullUser">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -34,7 +34,7 @@
             android:exported="false"
             android:process=":game"
             android:preferMinimalPostProcessing="true"
-            android:screenOrientation="sensorLandscape" />
+            android:screenOrientation="fullUser" />
 
     </application>
 </manifest>

@@ -84,8 +84,9 @@ internal object Diagnostics {
         appendLine("\n[Saved settings at export]")
         appendLine("Game data ready=${AssetManagerHelper.hasRequiredAssets(context)}")
         val screen = saved.displaySettings
-        appendLine("Fill screen=${screen.fill} touch=${saved.touchEnabled} opacity=${layout.opacity}%")
+        appendLine("Fill screen=${screen.fill} active=${screen.useFill} touch=${saved.touchEnabled} opacity=${layout.opacity}%")
         appendLine("120 FPS=${screen.fps120} dual screen=${screen.dualLabel} gamepad=${saved.gamepad.csv}")
+        appendLine(DisplayOption.entries.joinToString(" ") { "${it.key}=${screen.label(it)}" })
         appendLine("Music=${saved.audio.music}% SFX=${saved.audio.sfx}%")
         for ((key, p) in layout.positions) {
             appendLine("${key.label} x=${p.x ?: "default"} y=${p.y ?: "default"} size=${p.size}%")

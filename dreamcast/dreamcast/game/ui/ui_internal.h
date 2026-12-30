@@ -112,8 +112,14 @@ enum {
     UI_SP_HUD_TC,   /* HUD art, top centre, under the HUD's top row (EnemyRoomHud)       */
     UI_SP_NAVI_B,   /* DS sub-screen px of the NaviB box -> its DC place (boss panel)    */
     UI_SP_NAVI_MSG, /* DS sub-screen px of the balloon -> its DC place                   */
-    UI_SP_NAVI_FACE /* DS sub-screen px of the face frame -> its DC place                */
+    UI_SP_NAVI_FACE,/* DS sub-screen px of the face frame -> its DC place                */
+    UI_SP_HUD_CLOCK,/* TL during update, centred when the viewport is known */
+    UI_SP_HUD_LIVES,/* BL, independent of the gauge's vertical fit */
+    UI_SP_HUD_STAR, /* animated cap of the gauge */
+    UI_SP_HUD_LAPS  /* time-attack lap list */
 };
+/* Transform a copy of an emitted quad. A zero return suppresses only this draw. */
+int ui_hud_transform(UiQuad *q, int percent, int mode, float inset);
 /* UI_SP_NAVI_*: DC = dst + (DS - src) * k (ui_space_set) */
 void ui_space_set(int space, float dst_x, float dst_y, float src_x, float src_y, float k);
 void ui_space_map(int space, float x, float y, float *ox, float *oy, float *k);

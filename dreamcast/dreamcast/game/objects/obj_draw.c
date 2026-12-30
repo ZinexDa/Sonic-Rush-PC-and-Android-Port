@@ -239,7 +239,14 @@ static void draw_spr(const ObjSprite *s, pvr_list_t list, s32 px, s32 py, int vf
         return;
     }
     draw_spr_at(s, list, px, py, vflip_extra);
+    /* DecCloudW_State_Main scrolls eight 64-pixel tiles in a 512-pixel
+     * loop. The right edge may expose the next cycle on wide screens. */
+    if (s->screen && s->res == &g_obj.res[OBJ_BAC_DEC_CLOUD_W] && g_bg_zoom >= 1 && VIEW_W > 448.0f)
+        for (s32 x = px + 512; x < VIEW_W + 64; x += 512)
+            draw_spr_at(s, list, x, py, vflip_extra);
 }
+
+#include "obj_preview.h"
 
 int g_obj_model_sprites = 1; /* objects_set_model_sprites */
 static int is_model(const Obj *o) { return o->model != NULL || (o->kind == OBJK_GIMMICK && o->prm && o->prm->type == 0x7a); }
@@ -260,6 +267,29 @@ void objects_set_draw_view(int i) { s_draw_view = i; }
 
 static void draw_trails(void);
 static ObjSprite s_ring3d;
+/* The simulation places a ring only 16 px before a DS camera reaches it.
+ * Draw unclaimed placements in the wider field directly from the level's
+ * spatial index. A live or collected ring has state 0xff, so ownership
+ * transfers without touching the ring pool or the collision checks. */
+static void draw_distant_rings(const ObjSprite *sprite, int list) {
+    if (list != PVR_LIST_PT_POLY || !g_obj.lv_ring_region || !g_obj.ring_state || !g_obj.lv_ring)
+        return;
+    int cols = g_obj.hdr->region_cols, rows = g_obj.hdr->region_rows;
+    int left = (int)g_cam_x - 12, top = (int)g_cam_y - 12;
+    int right = (int)(g_cam_x + VIEW_W) + 12, bottom = (int)(g_cam_y + VIEW_H) + 12;
+    for (int by = top > 0 ? top / 256 : 0; by < rows && by <= bottom / 256; ++by) {
+        for (int bx = left > 0 ? left / 256 : 0; bx < cols && bx <= right / 256; ++bx) {
+            int region = by * cols + bx;
+            u32 end = g_obj.lv_ring_region[region + 1];
+            for (u32 i = g_obj.lv_ring_region[region]; i < end && i < g_obj.hdr->num_rings; ++i) {
+                if (g_obj.ring_state[i] == 0xff) continue;
+                int x = bx * 256 + g_obj.ring_state[i], y = g_obj.lv_ring[i].y;
+                if (x < left || x > right || y < top || y > bottom) continue;
+                draw_spr(sprite, list, x, y, obj_gravity_flipped(x << 8, y << 8));
+            }
+        }
+    }
+}
 static int s_ring3d_ok;
 static void spr3d_tick(int list);
 static int spr3d_arena(void);
@@ -273,6 +303,7 @@ void obj_draw(int list) {
         return;
     s_boss = (g_obj.hdr->flags & RLVL_FLAG_BOSS) != 0;
     spr3d_tick(list); /* once per game frame: the 3D sprites' own animations, statistics */
+    if (list == PVR_LIST_PT_POLY && preview_enabled()) draw_map_previews();
     for (o = g_obj.head; o; o = o->next) {
         if (!o->used || (o->h.obj_flags & 4))
             continue;
@@ -330,6 +361,8 @@ void obj_draw(int list) {
             s = &s_ring3d;
     }
     s_3d.billboard = s_boss;
+    if (preview_enabled())
+        draw_distant_rings(s, list);
     for (i = 0; i < ring_draw_count(); i++)
         if (ring_draw_get(i, &x, &y, &vf))
             draw_spr(s, (pvr_list_t)list, x >> 8, y >> 8, vf);

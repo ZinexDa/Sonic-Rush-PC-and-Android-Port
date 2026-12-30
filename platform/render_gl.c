@@ -6,9 +6,10 @@
  * - 3 PVR lists in order (OP -> PT -> TR) with back-to-front TR autosort and PVR_BGPLANE_Z depth floor
  * - Hardware LUT palette shader (16x64 RGBA texture) for instant PAL4/PAL8 zonefx palette cycles & water tint
  * - Untwiddling for PAL4, PAL8, twiddled direct color, and VQ ARGB4444 textures
- * - 640x480 aspect-ratio-preserving viewport (letterbox/pillarbox) + Battle Play scissor clipping
+ * - Centred stage viewport, classic 640x480 canvas and Battle Play scissor clipping
  */
 #include "platform.h"
+#include "compat/rush_display.h"
 #include "gl_loader.h"
 #include "../dreamcast/dreamcast/game/engine/render.h"
 #include "../dreamcast/dreamcast/game/engine/pak.h"
@@ -31,6 +32,19 @@ float g_view_x = 0.0f, g_view_y = 0.0f, g_view_w = 640.0f, g_view_h = 480.0f, g_
 int g_view_row_ofs = 0;
 float g_bg_zoom = 0.0f;
 int g_render_clip = 0;
+int srpc_hud_scale = 100, srpc_hud_position, srpc_hud_mode;
+
+float srpc_stage_aspect(void) {
+    int w = 640, h = 480;
+    if (srpc_display.wide == SR_AUTO) platform_sdl_get_drawable_size(&w, &h);
+    return srpc_aspect(srpc_display.wide, w, h);
+}
+
+int srpc_is_portrait(void) {
+    int w = 640, h = 480;
+    platform_sdl_get_drawable_size(&w, &h);
+    return h > w;
+}
 
 /* Battle Play screen-space transform (draw_rect_screen*) */
 static int s_sx_on = 0;
@@ -44,9 +58,14 @@ static int s_gl_ok = 0;
 static int s_win_w = 640, s_win_h = 480;
 static int s_vp_x = 0, s_vp_y = 0, s_vp_w = 640, s_vp_h = 480;
 static volatile int s_fill_screen = 0;
+static volatile int s_touch_visible = 0;
 
 void platform_gl_set_fill_screen(int fill) {
     __atomic_store_n(&s_fill_screen, fill ? 1 : 0, __ATOMIC_RELAXED);
+}
+
+void platform_gl_set_touch_visible(int visible) {
+    __atomic_store_n(&s_touch_visible, visible ? 1 : 0, __ATOMIC_RELAXED);
 }
 
 /* ---- Color conversion helpers ---- */
@@ -442,7 +461,7 @@ static GLuint gl_bind_vram_texture(pvr_ptr_t base, int w, int h, int txr_fmt, in
 static GLuint s_prog = 0;
 static GLuint s_vbo = 0;
 static GLint s_u_tex = -1, s_u_pal = -1, s_u_mode = -1, s_u_pal_bank = -1;
-static GLint s_u_alpha_test = -1, s_u_use_offset = -1;
+static GLint s_u_alpha_test = -1, s_u_use_offset = -1, s_u_horizontal = -1, s_u_vertical = -1;
 
 #if SRPC_USE_GLES2
 #define GLSL_VS_HDR "#version 100\nprecision highp float;\n"
@@ -458,12 +477,14 @@ static const char *s_vs_src =
     "attribute vec2 a_uv;\n"
     "attribute vec4 a_col;\n"
     "attribute vec3 a_off;\n"
+    "uniform float u_horizontal;\n"
+    "uniform float u_vertical;\n"
     "varying vec2 v_uv;\n"
     "varying vec4 v_col;\n"
     "varying vec3 v_off;\n"
     "void main() {\n"
-    "    float nx = (a_pos.x / 320.0) - 1.0;\n"
-    "    float ny = 1.0 - (a_pos.y / 240.0);\n"
+    "    float nx = ((a_pos.x / 320.0) - 1.0) * u_horizontal;\n"
+    "    float ny = (1.0 - (a_pos.y / 240.0)) * u_vertical;\n"
     "    float pz = max(a_pos.z, 1e-6);\n"
     "    float lz = log2(pz);\n"
     "    float nz = 1.0 - 2.0 * clamp((lz + 18.0) / 30.0, 0.0, 1.0);\n"
@@ -565,6 +586,8 @@ int platform_gl_init(void) {
     s_u_pal_bank   = glGetUniformLocation(s_prog, "u_pal_bank");
     s_u_alpha_test = glGetUniformLocation(s_prog, "u_alpha_test");
     s_u_use_offset = glGetUniformLocation(s_prog, "u_use_offset");
+    s_u_horizontal = glGetUniformLocation(s_prog, "u_horizontal");
+    s_u_vertical   = glGetUniformLocation(s_prog, "u_vertical");
 
     glGenBuffers(1, &s_vbo);
 
@@ -980,7 +1003,54 @@ void pvr_scene_begin(void) {
         return;
 
     platform_sdl_get_drawable_size(&s_win_w, &s_win_h);
-    if (__atomic_load_n(&s_fill_screen, __ATOMIC_RELAXED)) {
+    /* Keep the same projection through all three PVR lists and both 120 Hz
+     * passes. The view set before scene_begin is the single-player one. */
+    float canvas_w = g_view_w > 640.0f && !s_screen ? g_view_w : 640.0f;
+    float canvas_h = g_view_h > 480.0f && !s_screen ? g_view_h : 480.0f;
+    static float last_canvas_w, last_canvas_h;
+    static int last_win_w, last_win_h;
+    if (last_canvas_w != canvas_w || last_canvas_h != canvas_h ||
+        last_win_w != s_win_w || last_win_h != s_win_h)
+        previous.count = 0;
+    last_canvas_w = canvas_w;
+    last_canvas_h = canvas_h;
+    last_win_w = s_win_w;
+    last_win_h = s_win_h;
+    glUseProgram(s_prog);
+    glUniform1f(s_u_horizontal, 640.0f / canvas_w);
+    glUniform1f(s_u_vertical, 480.0f / canvas_h);
+    if (s_win_h > s_win_w && !s_screen) {
+        /* Portrait orientation: keep exact aspect ratio (2:3 for Seamless Portrait
+         * gameplay, 4:3 for menus/bosses/cutscenes). When touch controls are shown,
+         * frame the viewport cleanly in the upper gameplay area above the touch deck. */
+        float scale = fminf(s_win_w / canvas_w, s_win_h / canvas_h);
+        s_vp_w = (int)(canvas_w * scale + 0.5f);
+        s_vp_h = (int)(canvas_h * scale + 0.5f);
+        s_vp_x = (s_win_w - s_vp_w) / 2;
+        if (__atomic_load_n(&s_touch_visible, __ATOMIC_RELAXED)) {
+            int top_pad = (int)(s_win_h * 0.038f);
+            int deck_h = (int)(s_win_w * 0.62f);
+            int avail = s_win_h - top_pad - deck_h;
+            int top_y;
+            if (avail >= s_vp_h) {
+                top_y = top_pad + (avail - s_vp_h) / 2;
+            } else if (s_win_h - s_vp_h >= top_pad) {
+                top_y = top_pad;
+            } else {
+                top_y = (s_win_h - s_vp_h) / 2;
+            }
+            s_vp_y = s_win_h - top_y - s_vp_h;
+        } else {
+            s_vp_y = (s_win_h - s_vp_h) / 2;
+        }
+    } else if (canvas_w > 640.0f || canvas_h > 480.0f) {
+        float scale = fminf(s_win_w / canvas_w, s_win_h / canvas_h);
+        s_vp_w = (int)(canvas_w * scale + 0.5f);
+        s_vp_h = (int)(canvas_h * scale + 0.5f);
+        s_vp_x = (s_win_w - s_vp_w) / 2;
+        s_vp_y = (s_win_h - s_vp_h) / 2;
+    } else if (!srpc_display.wide && !srpc_dual_requested() &&
+               __atomic_load_n(&s_fill_screen, __ATOMIC_RELAXED)) {
         s_vp_x = 0;
         s_vp_y = 0;
         s_vp_w = s_win_w;

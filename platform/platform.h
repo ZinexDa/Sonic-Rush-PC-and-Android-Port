@@ -40,6 +40,7 @@ int platform_gl_init(void);
 void platform_gl_shutdown(void);
 int platform_gl_save_screenshot(const char *bmp_path);
 void platform_gl_set_fill_screen(int fill);
+void platform_gl_set_touch_visible(int visible);
 
 /* SDL2 Audio lifecycle & offline WAV verification dump */
 void platform_audio_set_headless(int headless);

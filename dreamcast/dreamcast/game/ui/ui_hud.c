@@ -367,7 +367,7 @@ static void Hud_DrawRings(HudWork *w) {
 static void TimeDigit(UiSpr *d, u32 dig, int orange, s16 x, s16 y) {
     UiSpr_SetAnimation(d, (u16)(dig + (orange ? 10 : 0)));
     UiSpr_ProcessAnimation(d);
-    PutSpr(d, x, y, UI_SP_HUD_TL);
+    PutSpr(d, x, y, UI_SP_HUD_CLOCK);
 }
 
 /* The clock icon, digits and separators drawn from x span DS x [x - 84, x - 6] (measured on the drawn
@@ -391,7 +391,7 @@ static void Hud_DrawTime(HudWork *work) {
         px -= 10;
         TimeDigit(&work->time.d1f4[i], dig, orange, (s16)px, y);
     }
-    PutSpr(&work->time.d2ec, (s16)(x + (s16)(off - 8)), y, UI_SP_HUD_TL);
+    PutSpr(&work->time.d2ec, (s16)(x + (s16)(off - 8)), y, UI_SP_HUD_CLOCK);
     off -= 6;
     pq = x + off;
     for (i = 0; i < 2; i++) {
@@ -400,21 +400,21 @@ static void Hud_DrawTime(HudWork *work) {
         pq -= 10;
         TimeDigit(&work->time.dfc[i], dig, orange, (s16)pq, y);
     }
-    PutSpr(&work->time.d368, (s16)(x + (s16)(off - 8)), y, UI_SP_HUD_TL);
+    PutSpr(&work->time.d368, (s16)(x + (s16)(off - 8)), y, UI_SP_HUD_CLOCK);
     dig = (work->time.digits >> 16) & 0xf;
     px2 = x + (s16)(off - 6);
     TimeDigit(&work->time.d80, dig, orange, (s16)(px2 - 10), y);
-    PutSpr(&work->time.d4, (s16)(x + (s16)((s16)(off - 16) - 14)), y, UI_SP_HUD_TL);
+    PutSpr(&work->time.d4, (s16)(x + (s16)((s16)(off - 16) - 14)), y, UI_SP_HUD_CLOCK);
 }
 
 static void Hud_DrawLives(HudWork *w) {
     s16 x = (s16)(w->lives.x + w->unk4 + 4);
     s16 y = (s16)(w->lives.y + w->unk6 + 0xaa);
     u32 cur;
-    PutSpr(&w->lives.spr[0], x, y, UI_SP_HUD_BL);
+    PutSpr(&w->lives.spr[0], x, y, UI_SP_HUD_LIVES);
     if (w->flags & 0x10)
         return;
-    PutSpr(&w->lives.spr[1], (s16)(x + 0x18), (s16)(y + 0x12), UI_SP_HUD_BL);
+    PutSpr(&w->lives.spr[1], (s16)(x + 0x18), (s16)(y + 0x12), UI_SP_HUD_LIVES);
     cur = w->lives.unk17C & 0xf;
     if (cur != (w->lives.unk180 & 0xf)) {
         UiSpr_SetAnimation(&w->lives.spr[2], (u16)cur);
@@ -428,11 +428,11 @@ static void Hud_DrawLives(HudWork *w) {
             UiSpr_SetAnimation(&w->lives.spr[3], (u16)cur);
             UiSpr_ProcessAnimation(&w->lives.spr[3]);
         }
-        PutSpr(&w->lives.spr[3], (s16)(x + 0x22), (s16)(y + 0x12), UI_SP_HUD_BL);
-        PutSpr(&w->lives.spr[2], (s16)(x + 0x2a), (s16)(y + 0x12), UI_SP_HUD_BL);
+        PutSpr(&w->lives.spr[3], (s16)(x + 0x22), (s16)(y + 0x12), UI_SP_HUD_LIVES);
+        PutSpr(&w->lives.spr[2], (s16)(x + 0x2a), (s16)(y + 0x12), UI_SP_HUD_LIVES);
         return;
     }
-    PutSpr(&w->lives.spr[2], (s16)(x + 0x22), (s16)(y + 0x12), UI_SP_HUD_BL);
+    PutSpr(&w->lives.spr[2], (s16)(x + 0x22), (s16)(y + 0x12), UI_SP_HUD_LIVES);
 }
 
 static void Hud_DrawTensionGauge(HudWork *work) {
@@ -537,7 +537,7 @@ static void Hud_DrawTensionGauge(HudWork *work) {
     d->x = x;
     d->y = (s16)(y - 0x78);
     UiSpr_ProcessAnimation(d);
-    ui_emit_spr(d, UI_SP_HUD_BL);
+    ui_emit_spr(d, UI_SP_HUD_STAR);
 }
 
 /* native: score counter (the DS HUD shows no score; ScorePopup/results only).
@@ -580,6 +580,87 @@ void Hud_Main(void) {
         Hud_DrawScore(t1);
     if (t1->oam_prio == 3)
         ui_cmd_mark_hidden_end();
+}
+
+/* The source HUD occupies the safe rectangle (32,24)..(608,456) at 2x.
+ * Re-anchor whole groups, never individual glyphs. Even Hidden executes the
+ * tasks above: gauge shake consumes the game's RNG and score popups have a
+ * lifetime queried by the player. Only their presentation can be skipped. */
+int ui_hud_transform(UiQuad *q, int percent, int mode, float inset) {
+    float s = percent * 0.01f, right = 640.0f - inset;
+    /* Time occupies up to 80 px either side of centre; the larger of the two
+     * counters needs 122 px. Stack score under time on smaller canvases. */
+    int stack = (right - 320.0f) < 202.0f * s + 6.0f;
+    float second = stack ? 42.0f * s : 0.0f;
+    float sx = s, sy = s;
+
+    if (q->space == UI_SP_SCREEN)
+        return 1;
+    if (q->space == UI_SP_WORLD)
+        return mode == 0;
+    if (q->layer == UI_LAYER_NAVI) {
+        /* Preserve game instructions and the boss health panel in all modes. */
+        if (q->space == UI_SP_HUD_TC || q->space == UI_SP_NAVI_MSG || q->space == UI_SP_NAVI_FACE) {
+            if (s > 1.0f && mode != 2)
+                q->y += 46.0f * (s - 1.0f) + (mode == 0 ? second : 0.0f);
+        } else if (q->space == UI_SP_NAVI_B || q->space == UI_SP_HUD_BR) {
+            q->x += right - 608.0f;
+        }
+        return 1;
+    }
+    if (q->layer != UI_LAYER_HUD)
+        return 1;
+    if (mode == 2)
+        return 0;
+    if (mode == 1 && q->space != UI_SP_HUD_TL && q->space != UI_SP_HUD_BL && q->space != UI_SP_HUD_STAR)
+        return 0;
+    if (percent == 100 && inset == 32.0f)
+        return 1;
+
+    switch (q->space) {
+    case UI_SP_HUD_TL: /* rings */
+        q->x = inset + (q->x - 32.0f) * s;
+        q->y = 24.0f + (q->y - 24.0f) * s;
+        break;
+    case UI_SP_HUD_CLOCK:
+        q->x = (stack ? right - 80.0f * s : 320.0f) + (q->x - 320.0f) * s;
+        q->y = 24.0f + (q->y - 24.0f) * s;
+        break;
+    case UI_SP_HUD_TR: /* score or time-attack split */
+        q->x = right + (q->x - 608.0f) * s;
+        q->y = 24.0f + second + (q->y - 24.0f) * s;
+        break;
+    case UI_SP_HUD_BL:
+    case UI_SP_HUD_STAR: {
+        /* Keep every one of the 20 segments, even at 200%. The meter
+         * extends 240 px above the life icon. Reserve the largest star
+         * (48 px), the ring counter and room for the shake animation. */
+        float bottom = 456.0f - 44.0f * s;
+        float top = 24.0f + 46.0f * s + 12.0f;
+        sx = s > 1.25f ? 1.25f : s;
+        sy = (bottom - top - 48.0f * sx) / 240.0f;
+        if (sy > s)
+            sy = s;
+        q->x = inset + (q->x - 32.0f) * sx;
+        if (q->space == UI_SP_HUD_STAR) {
+            q->y = bottom - 240.0f * sy + (q->y - 172.0f) * sx;
+            sy = sx;
+        } else {
+            q->y = bottom + (q->y - 412.0f) * sy;
+        }
+        break;
+    }
+    case UI_SP_HUD_LIVES:
+    case UI_SP_HUD_LAPS:
+        q->x = inset + (q->x - 32.0f) * s;
+        q->y = 456.0f + (q->y - 456.0f) * s;
+        break;
+    default:
+        return 1;
+    }
+    q->w *= sx;
+    q->h *= sy;
+    return 1;
 }
 
 /* ===================================================== ScorePopup */

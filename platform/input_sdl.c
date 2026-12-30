@@ -2,6 +2,7 @@
  * (replaces dreamcast/game/engine/input.c). */
 #include "sdl_compat.h"
 #include "platform.h"
+#include "compat/rush_display.h"
 #include "../dreamcast/dreamcast/game/engine/input.h"
 
 #include <stdio.h>
@@ -169,6 +170,12 @@ Java_com_sonicrush_port_SonicRushActivity_nativeSetFillScreen(JNIEnv *env, jclas
     platform_gl_set_fill_screen(fill != 0);
 }
 
+JNIEXPORT void JNICALL
+Java_com_sonicrush_port_SonicRushActivity_nativeSetTouchVisible(JNIEnv *env, jclass cls, jint visible) {
+    (void)env; (void)cls;
+    platform_gl_set_touch_visible(visible != 0);
+}
+
 JNIEXPORT jint JNICALL
 Java_com_sonicrush_port_SonicRushActivity_nativeHasGamepad(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
@@ -177,7 +184,7 @@ Java_com_sonicrush_port_SonicRushActivity_nativeHasGamepad(JNIEnv *env, jclass c
 #endif
 
 /* Optional scripted input for automated menu/gameplay testing:
- * format: "frame:BTN,frame:BTN,..." where BTN is A|B|X|Y|START|UP|DOWN|LEFT|RIGHT (held 4 frames). */
+ * format: "frame:BTN,frame:BTN,..." where BTN is A|B|X|Y|L|R|START|UP|DOWN|LEFT|RIGHT (held 4 frames). */
 #define MAX_SCRIPT_EVS 64
 typedef struct { int frame; uint32_t mask; } ScriptEv;
 static ScriptEv s_script[MAX_SCRIPT_EVS];
@@ -204,6 +211,8 @@ void platform_input_set_script(const char *spec) {
         else if (*p == 'B') { m = IN_TRICK; p++; }
         else if (*p == 'X') { m = IN_BOOST; p++; }
         else if (*p == 'Y') { m = IN_ALT; p++; }
+        else if (*p == 'L') { m = IN_L; p++; }
+        else if (*p == 'R') { m = IN_R; p++; }
         while (*p && *p != ',') p++;
         if (m) {
             s_script[s_script_n].frame = fr;
@@ -406,17 +415,29 @@ int platform_sdl_init(int headless) {
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 
 #ifdef __ANDROID__
-    /* Without an explicit hint SDL replaces sensorLandscape from the manifest
-     * with FULL_USER for resizable windows, allowing portrait on resume. */
-    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    /* Allow live portrait <-> landscape rotation while avoiding upside-down flips. */
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait LandscapeLeft LandscapeRight");
     win_flags = SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_RESIZABLE;
 #else
     win_flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | (headless ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN);
 #endif
+    int initial_w = 640, initial_h = 480;
+#ifndef __ANDROID__
+    if (srpc_display.wide) {
+        SDL_Rect work = {0, 0, 1280, 720};
+        SDL_GetDisplayUsableBounds(0, &work);
+        SDL_DisplayMode mode = {0};
+        SDL_GetDesktopDisplayMode(0, &mode);
+        float aspect = srpc_aspect(srpc_display.wide, mode.w, mode.h);
+        if (work.h < 600) initial_h = work.h * 4 / 5;
+        if (initial_h * aspect > work.w * 0.95f) initial_h = (int)(work.w * 0.95f / aspect);
+        initial_w = (int)(initial_h * aspect + 0.5f);
+    }
+#endif
     s_window = SDL_CreateWindow(
         "Sonic Rush",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-        640, 480,
+        initial_w, initial_h,
         win_flags
     );
     if (!s_window) {

@@ -116,11 +116,11 @@ static void MarkerTimeList_DrawRow(MtlWork *w, s32 x, s32 y, u32 digits, u16 k) 
     s16 i;
     s32 off = 0;
     u32 sh, d;
-    put(&w->spr, (u16)(k + 1), x, y, UI_SP_HUD_BL);   /* unk34 += (k + 1) << 7 */
+    put(&w->spr, (u16)(k + 1), x, y, UI_SP_HUD_LAPS);   /* unk34 += (k + 1) << 7 */
     off -= 0x4600;
     for (i = 0, sh = 0; i < 5; i++, sh += 4) {
         d = (digits & (0xfu << sh)) >> sh;
-        put(&w->spr, (u16)d, x - off, y, UI_SP_HUD_BL);
+        put(&w->spr, (u16)d, x - off, y, UI_SP_HUD_LAPS);
         off += 0xa00;
         if (i == 1)
             off += 0x600;
@@ -128,7 +128,7 @@ static void MarkerTimeList_DrawRow(MtlWork *w, s32 x, s32 y, u32 digits, u16 k) 
             off += 0x600;
     }
     for (i = 0, off = -0x3200; i < 2; i++, off += 0x1a00)
-        put(&w->spr, 0x15, x - off, y, UI_SP_HUD_BL);
+        put(&w->spr, 0x15, x - off, y, UI_SP_HUD_LAPS);
 }
 static void MarkerTimeList_Draw(MtlWork *w) {
     u16 i;

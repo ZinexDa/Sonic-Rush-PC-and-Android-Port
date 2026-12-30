@@ -27,28 +27,50 @@ internal data class Placement(val x: Float? = null, val y: Float? = null, val si
 
 internal data class TouchLayout(
     val positions: Map<Control, Placement> = emptyMap(),
-    val opacity: Int = 55
+    val opacity: Int = 55,
+    val portraitPositions: Map<Control, Placement> = emptyMap()
 ) {
     operator fun get(key: Control) = positions[key] ?: Placement()
 
-    fun resize(key: Control, percent: Int) = copy(positions = positions + (key to
-        get(key).copy(size = percent.coerceIn(Placement.MIN_SIZE, Placement.MAX_SIZE))))
+    fun get(key: Control, portrait: Boolean) =
+        (if (portrait) portraitPositions[key] else positions[key]) ?: Placement()
 
-    fun move(key: Control, centerX: Float, centerY: Float) = copy(positions = positions + (key to
-        get(key).copy(x = centerX.coerceIn(0f, 1f), y = centerY.coerceIn(0f, 1f))))
+    fun resize(key: Control, percent: Int, portrait: Boolean = false): TouchLayout {
+        val updated = get(key, portrait).copy(size = percent.coerceIn(Placement.MIN_SIZE, Placement.MAX_SIZE))
+        return if (portrait) copy(portraitPositions = portraitPositions + (key to updated))
+        else copy(positions = positions + (key to updated))
+    }
+
+    fun move(key: Control, centerX: Float, centerY: Float, portrait: Boolean = false): TouchLayout {
+        val updated = get(key, portrait).copy(x = centerX.coerceIn(0f, 1f), y = centerY.coerceIn(0f, 1f))
+        return if (portrait) copy(portraitPositions = portraitPositions + (key to updated))
+        else copy(positions = positions + (key to updated))
+    }
+
+    fun reset(portrait: Boolean) =
+        if (portrait) copy(portraitPositions = emptyMap()) else copy(positions = emptyMap())
 }
 
 internal data class ControlBounds(val key: Control, val x: Float, val y: Float, val rx: Float, val ry: Float)
 
 /** One source of geometry for the editor, rendering and hit testing. */
 internal class TouchGeometry(layout: TouchLayout, val width: Float, val height: Float) {
+    val portrait = height > width
     val unit = min(width, height)
     private val edge = unit * .018f
     val buttons = Control.entries.associateWith { key ->
-        val p = layout[key]
+        val p = layout.get(key, portrait)
         val rx = unit * key.width * p.size / 200f
         val ry = unit * key.height * p.size / 200f
-        val x = p.x?.times(width) ?: when (key) {
+        val x = p.x?.times(width) ?: if (portrait) when (key) {
+            Control.PAD -> .245f * unit
+            Control.L -> .135f * unit
+            Control.R -> width - .135f * unit
+            Control.START -> width / 2
+            Control.A -> width - .118f * unit
+            Control.Y -> width - .354f * unit
+            Control.B, Control.X -> width - .236f * unit
+        } else when (key) {
             Control.PAD -> .2635f * unit
             Control.L -> .135f * unit
             Control.R -> width - .135f * unit
@@ -57,7 +79,13 @@ internal class TouchGeometry(layout: TouchLayout, val width: Float, val height: 
             Control.Y -> width - .369f * unit
             Control.B, Control.X -> width - .248f * unit
         }
-        val y = p.y?.times(height) ?: when (key) {
+        val y = p.y?.times(height) ?: if (portrait) when (key) {
+            Control.L, Control.R, Control.START -> height - .555f * unit
+            Control.PAD -> height - .265f * unit
+            Control.X -> height - .380f * unit
+            Control.B -> height - .150f * unit
+            Control.A, Control.Y -> height - .265f * unit
+        } else when (key) {
             Control.PAD -> height - .245f * unit
             Control.L, Control.R, Control.START -> .093f * unit
             Control.X -> height - .361f * unit
@@ -91,7 +119,7 @@ internal class TouchGeometry(layout: TouchLayout, val width: Float, val height: 
     fun move(layout: TouchLayout, key: Control, x: Float, y: Float): TouchLayout {
         val b = buttons.getValue(key)
         return layout.move(key, x.coerceIn(b.rx + edge, width - b.rx - edge) / width,
-            y.coerceIn(b.ry + edge, height - b.ry - edge) / height)
+            y.coerceIn(b.ry + edge, height - b.ry - edge) / height, portrait)
     }
 }
 

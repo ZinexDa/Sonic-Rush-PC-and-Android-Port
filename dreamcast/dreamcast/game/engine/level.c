@@ -165,7 +165,7 @@ void level_draw_bg(const Level *lv, float fx, float fy, float z)
 }
 
 /* ------------------------------------------------------------------ zone effects */
-static pvr_poly_hdr_t s_bg_hdr[2];
+static pvr_poly_hdr_t s_bg_hdr[3];
 
 static void bg_hdr(const Level *lv, int bank, pvr_poly_hdr_t *hdr)
 {
@@ -173,6 +173,10 @@ static void bg_hdr(const Level *lv, int bank, pvr_poly_hdr_t *hdr)
     pvr_poly_cxt_txr(&cxt, PVR_LIST_OP_POLY, PVR_TXRFMT_PAL8BPP | PVR_TXRFMT_8BPP_PAL(bank) | PVR_TXRFMT_TWIDDLED,
                      lv->bg_tw, lv->bg_th, lv->bg_tex, PVR_FILTER_NONE);
     cxt.txr.uv_clamp = PVR_UVCLAMP_NONE;   /* the BG wraps (DS 512x512 / 256x512 text BG) */
+    /* The fixed sky in Dead Line is a single 256 px painting. Its
+     * opposite edges don't join. Reflect only that strip, leaving the
+     * horizontally scrolling bands below it on normal repeat. */
+    if(hdr == &s_bg_hdr[2]) cxt.txr.uv_flip = PVR_UVFLIP_U;
     pvr_poly_compile(hdr, &cxt);
     render_hdr_clip(hdr);
 }
@@ -196,12 +200,14 @@ static void bg_strip(const Level *lv, int r0, int r1, int x, int y, float z, uin
 }
 
 /* the zoomed BG (g_bg_zoom): DS rows [a, b) (b - a within one texture pass) of a run whose first
- * row r0 is at texture row ty0, at screen rows a * rh .. b * rh, the DS screen's 256 columns across
- * the window */
+ * row r0 is at texture row ty0, at screen rows a * rh .. b * rh. Sample
+ * more columns at the same texel density on both sides of the DS centre. */
 static void bg_strip_zoom(const Level *lv, float a, float b, int r0, int ty0, int x, float rh, float z, uint32_t argb)
 {
     pvr_vertex_t v __attribute__((aligned(32)));   /* pvr_prim: 8-byte aligned or dropped */
-    float u0 = (float)(x & (lv->bg_w - 1)) / lv->bg_tw, u1 = u0 + 256.0f / lv->bg_tw;
+    float cols = g_view_w / rh;
+    float u0 = ((x & (lv->bg_w - 1)) - 0.5f * (cols - 256.0f)) / lv->bg_tw;
+    float u1 = u0 + cols / lv->bg_tw;
     float v0 = (ty0 + (a - r0)) / lv->bg_th, v1 = (ty0 + (b - r0)) / lv->bg_th;
     float y0 = VIEW_OY + a * rh, y1 = VIEW_OY + b * rh;
     float x0 = VIEW_OX, x1 = VIEW_OX + g_view_w;
@@ -214,9 +220,8 @@ static void bg_strip_zoom(const Level *lv, float a, float b, int r0, int ty0, in
 }
 
 /* g_bg_zoom: the 192 rows of the DS table over the whole window (each DS row g_view_h / 192 screen
- * px high), the DS screen's 256 columns across it: the single-player view's wider window shows the
- * BG the DS showed, a little larger, never the rows above / below or the columns beside it (they
- * repeat the texture or show its other parts). The tint split (Water Palace's water line,
+ * px high). Only columns wrap, never extrapolate the rows above/below
+ * the parallax table. The tint split (Water Palace's water line,
  * alt_row in DS rows of the DS window) stays at the water line's place in the window: window row
  * g_view_row_ofs + alt_row */
 static void bg_lines_zoom(const Level *lv, const LevelBgLine *lines, int alt_row, uint32_t alt_argb, float z)
@@ -234,7 +239,10 @@ static void bg_lines_zoom(const Level *lv, const LevelBgLine *lines, int alt_row
         /* above the split: the first bank; below it: the second, or the first with the tint */
         a = (float)r0; b = (float)r < split ? (float)r : split;
         if(b > a) {
-            if(cur != 0) { pvr_prim(&s_bg_hdr[0], sizeof(pvr_poly_hdr_t)); cur = 0; }
+            int sky = g_view_w > 640 && lv->hdr->zone == 6 && r0 == 0 && !x && !y;
+            int bank = sky ? 2 : 0;
+            if(sky) bg_hdr(lv, lv->bg_pal_bank, &s_bg_hdr[2]);
+            if(cur != bank) { pvr_prim(&s_bg_hdr[bank], sizeof(pvr_poly_hdr_t)); cur = bank; }
             bg_strip_zoom(lv, a, b, r0, ty0, x, rh, z, 0xffffffff);
         }
         a = (float)r0 > split ? (float)r0 : split; b = (float)r;
@@ -245,6 +253,97 @@ static void bg_lines_zoom(const Level *lv, const LevelBgLine *lines, int alt_row
     }
 }
 
+static void bg_strip_v(const Level *lv, int r0, int r1, int x, float v0, float v1, float z, uint32_t argb)
+{
+    pvr_vertex_t v __attribute__((aligned(32)));
+    float u0 = (float)(x & (lv->bg_w - 1)) / lv->bg_tw;
+    float u1 = u0 + VIEW_W / lv->bg_tw;
+    float y0 = VIEW_OY + r0 * VIEW_SCALE, y1 = VIEW_OY + r1 * VIEW_SCALE;
+    float x0 = VIEW_OX, x1 = VIEW_OX + g_view_w;
+    v.flags = PVR_CMD_VERTEX; v.argb = argb; v.oargb = 0; v.z = z;
+    v.x = x0; v.y = y1; v.u = u0; v.v = v1; pvr_prim(&v, sizeof(v));
+    v.x = x0; v.y = y0; v.u = u0; v.v = v0; pvr_prim(&v, sizeof(v));
+    v.x = x1; v.y = y1; v.u = u1; v.v = v1; pvr_prim(&v, sizeof(v));
+    v.flags = PVR_CMD_VERTEX_EOL;
+    v.x = x1; v.y = y0; v.u = u1; v.v = v0; pvr_prim(&v, sizeof(v));
+}
+
+/* Seamless Portrait BG (VIEW_H up to 384 rows, 1:1 texel density):
+ * - Continuous 512px zones (Leaf Storm, Night Carnival) reveal the full vertical art.
+ * - Split-horizon zones (Water Palace, Mirage Road, Huge Crisis, Altitude Limit, Dead Line)
+ *   extend sky cleanly upward without wrapping and tile underwater/interior downward. */
+static void bg_lines_portrait(const Level *lv, const LevelBgLine *lines, int alt_row, uint32_t alt_argb, float z)
+{
+    int nrow = (int)(VIEW_H + 0.5f), ofs = g_view_row_ofs;
+    int mask = lv->bg_h - 1, cur = -1;
+    int zone = lv->hdr->zone;
+    int r0, r;
+    if(nrow < 1) nrow = 1;
+    if((zone == 0 || zone == 3) && lines[0].x == lines[191].x && lines[0].y == lines[191].y && lv->bg_h >= nrow) {
+        int base_y = lines[0].y & mask;
+        if(base_y > lv->bg_h - nrow) base_y = lv->bg_h - nrow;
+        pvr_prim(&s_bg_hdr[0], sizeof(pvr_poly_hdr_t));
+        bg_strip_v(lv, 0, nrow, lines[0].x & 0x1ff, (float)base_y / lv->bg_th,
+                   (float)(base_y + nrow) / lv->bg_th, z, 0xffffffff);
+        return;
+    }
+    for(r0 = 0; r0 < nrow; ) {
+        int x0 = 0, ty0 = 0, k0 = 0, step = 0;
+        int w_split = alt_row < 0x7fff ? ofs + alt_row : 0x7fff;
+        for(r = r0; r < nrow; r++) {
+            int ds = r - ofs;
+            int k = (alt_row < 0x7fff && ds >= alt_row) ? 1 : 0;
+            int x, ty;
+            if(zone == 1 && alt_row < 0x7fff) {
+                if(r < w_split) {
+                    if(ds < 0) { x = lines[0].x & 0x1ff; ty = (0 + lines[0].y) & mask; if(ty >= 256) ty = 0; }
+                    else if(ds < 192) { x = lines[ds].x & 0x1ff; ty = (ds + lines[ds].y) & mask; if(ty >= 256) ty = 255; }
+                    else { x = lines[191].x & 0x1ff; ty = (191 + lines[191].y) & mask; if(ty >= 256) ty = 255; }
+                } else {
+                    if(ds >= 0 && ds < 192) { x = lines[ds].x & 0x1ff; ty = (ds + lines[ds].y) & mask; }
+                    else { x = lines[191].x & 0x1ff; ty = 0x11A + ((r - w_split) % (lv->bg_h - 0x11A)); }
+                }
+            } else if(ds < 0) {
+                x = lines[0].x & 0x1ff;
+                ty = (0 + lines[0].y) & mask;
+            } else if(ds < 192) {
+                x = lines[ds].x & 0x1ff;
+                ty = (ds + lines[ds].y) & mask;
+            } else {
+                int bot_ty = (191 + lines[191].y) & mask;
+                x = lines[191].x & 0x1ff;
+                if(zone == 2 && bot_ty >= 0xE8)
+                    ty = 0xE8 + ((bot_ty - 0xE8 + (ds - 191)) % (lv->bg_h - 0xE8));
+                else if((zone == 4 || zone == 6) && bot_ty >= 0x100)
+                    ty = 0x100 + ((bot_ty - 0x100 + (ds - 191)) % (lv->bg_h - 0x100));
+                else
+                    ty = bot_ty;
+            }
+            if(r == r0) {
+                x0 = x; ty0 = ty; k0 = k; step = -1;
+            } else if(x != x0 || k != k0) {
+                break;
+            } else if(step < 0) {
+                if(ty == ty0) step = 0;
+                else if(ty == ty0 + 1) step = 1;
+                else break;
+            } else if(ty != ty0 + step * (r - r0)) {
+                break;
+            }
+        }
+        if(cur != k0) {
+            pvr_prim(&s_bg_hdr[k0 && lv->alt_bg_pal_bank >= 0], sizeof(pvr_poly_hdr_t));
+            cur = k0;
+        }
+        {
+            float v0 = step == 0 ? ((float)ty0 + 0.5f) / lv->bg_th : (float)ty0 / lv->bg_th;
+            float v1 = step == 0 ? ((float)ty0 + 0.5f) / lv->bg_th : (float)(ty0 + (r - r0)) / lv->bg_th;
+            bg_strip_v(lv, r0, r, x0, v0, v1, z, (k0 && lv->alt_bg_pal_bank < 0) ? alt_argb : 0xffffffff);
+        }
+        r0 = r;
+    }
+}
+
 void level_draw_bg_lines(const Level *lv, const LevelBgLine *lines, int alt_row, uint32_t alt_argb, float z)
 {
     int r, r0, k, cur = -1;
@@ -252,7 +351,8 @@ void level_draw_bg_lines(const Level *lv, const LevelBgLine *lines, int alt_row,
     if(lv->bg_w != lv->bg_tw || lv->bg_h != lv->bg_th) return;   /* the converter makes them equal */
     bg_hdr(lv, lv->bg_pal_bank, &s_bg_hdr[0]);
     if(lv->alt_bg_pal_bank >= 0) bg_hdr(lv, lv->alt_bg_pal_bank, &s_bg_hdr[1]);
-    if(g_bg_zoom > 1.0f) { bg_lines_zoom(lv, lines, alt_row, alt_argb, z); return; }
+    if(g_bg_zoom >= 1.0f) { bg_lines_zoom(lv, lines, alt_row, alt_argb, z); return; }
+    if(g_view_h > 480.0f) { bg_lines_portrait(lv, lines, alt_row, alt_argb, z); return; }
     /* window row w shows DS row w - g_view_row_ofs; rows outside the DS table continue the nearest
      * edge row (same horizontal offset, the next BG lines) */
     {

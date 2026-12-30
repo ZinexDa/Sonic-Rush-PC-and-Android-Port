@@ -1043,57 +1043,123 @@ static int g_vs_seq, g_vs_p1cpu;
 static unsigned g_vs_tr0 = 1, g_vs_tr1;   /* vsseq fields 6, 7: player 2 traced every frame of this clock range */
 static void *g_cpu_route1;
 static uint32_t g_cpu_route1_size;
-/* ---------------------------------------------------------------- single-player gameplay view
- * Ordinary Story Mode levels (zones 1..7 acts 1 and 2, not a boss arena, the attract demo, time attack,
- * Battle Play, a special stage or an in-level cutscene) show SP_VIEW_K times the DS window per axis:
- * 320 x 240 world px at 2.0x instead of 256 x 192 at 2.5x. The camera itself is unchanged (tracking,
- * lead, smoothing, bounds): the wider window is centred on its DS window and kept inside the camera's
- * bounds; where the bounds leave less room (a locked area, a narrow room) the widening shrinks so no
- * more than the bounds is shown. Set SP_VIEW_K to 1.0f for the original view. */
-#define SP_VIEW_K 1.25f
-static float g_sp_k = 1.0f;          /* current widening (eased by the bounds, cut by cutscenes) */
+/* Single-player framing. Keep camera_update, the DS pair, collision and
+ * StageEvent on their original coordinates. Only change the draw window. */
+static RushView sp_view;
+int srpc_boss_view = 100;
+static int sp_active;
 static int sp_view_eligible(int ok, int stage)
 {
-    return ok && g_player_ok && !g_is_boss && !g_demo && g_dcp_world.mode == UI_MODE_STORY && !cutscene_active() &&
+    return ok && g_player_ok && !g_is_boss && !g_demo && !cutscene_active() &&
+           (g_dcp_world.mode == UI_MODE_STORY || g_dcp_world.mode == UI_MODE_TIME_ATTACK) &&
            stage >= 0 && stage < 21 && k_stages[stage][2] != '3';
 }
-/* after camera_apply: the window to draw (g_cam_x / g_cam_y, render view, UI scale) */
+
 static void sp_view_begin(int eligible, int new_stage)
 {
-    s32 l, t, r, b, i;
-    float k, kmax, w, h, x, y, dsx = g_cam_x, dsy = g_cam_y;
-    if(!eligible || SP_VIEW_K <= 1.0f) { g_sp_k = 1.0f; return; }
-    /* the camera's limits (its window stays inside them): area bounds and the map */
-    l = g_obj_camera[0].bound[0] >> 8; t = g_obj_camera[0].bound[1] >> 8;
-    r = g_obj_camera[0].bound[2] >> 8; b = g_obj_camera[0].bound[3] >> 8;
-    i = g_obj_camera[2].bound[0] >> 8; if(i > l) l = i;
+    static int sp_last_portrait = -1;
+    int manual = srpc_display.wide || srpc_display.camera || srpc_display.zoom != 125;
+    int playing = ui_state() == UI_PLAYING && !ui_titlecard_active();
+    int portrait = eligible && playing && !srpc_dual_requested() && srpc_is_portrait();
+    int reset = !sp_active || new_stage || portrait != sp_last_portrait;
+    sp_active = eligible && playing && !srpc_dual_requested();
+    sp_last_portrait = portrait;
+    if (!eligible || (g_dcp_world.mode != UI_MODE_STORY && !(sp_active && (manual || portrait)))) {
+        sp_view = (RushView){0, 0, 1, 640, 480};
+        return;
+    }
+
+    /* During the title card and results retain the original 4:3 framing. */
+    float dsx = g_cam_x, dsy = g_cam_y;
+    float cx = dsx + 128, cy = dsy + 96;
+    int mode = sp_active ? srpc_display.camera : SR_ADAPTIVE;
+    if (mode == SR_DS) {
+        cx = camera_layer(0)->x / 256.0f + camera_layer(2)->sx + 128;
+        cy = camera_layer(0)->y / 256.0f + camera_layer(2)->sy + 96;
+    } else if (mode == SR_CENTER) {
+        cx = g_player.x / 256.0f + camera_layer(2)->sx;
+        cy = g_player.y / 256.0f + camera_layer(2)->sy;
+    }
+    /* Intersect the camera area and the map. Shake and deliberate look
+     * pans can extend slightly beyond the normal camera constraints. */
+    float l = g_obj_camera[0].bound[0] >> 8, t = g_obj_camera[0].bound[1] >> 8;
+    float r = g_obj_camera[0].bound[2] >> 8, b = g_obj_camera[0].bound[3] >> 8;
+    int i = g_obj_camera[2].bound[0] >> 8; if(i > l) l = i;
     i = g_obj_camera[2].bound[1] >> 8; if(i > t) t = i;
     i = g_obj_camera[2].bound[2] >> 8; if(r <= l || (i > 0 && i < r)) r = i;
     i = g_obj_camera[2].bound[3] >> 8; if(b <= t || (i > 0 && i < b)) b = i;
-    /* the DS window may sit outside them (a shake, a look pan): those edges do not limit it */
-    if(dsx < l) l = (s32)dsx;
-    if(dsy < t) t = (s32)dsy;
-    if(dsx + 256 > r) r = (s32)dsx + 256;
-    if(dsy + 192 > b) b = (s32)dsy + 192;
-    kmax = (float)(r - l) / 256.0f;
-    if((float)(b - t) / 192.0f < kmax) kmax = (float)(b - t) / 192.0f;
-    k = SP_VIEW_K < kmax ? SP_VIEW_K : kmax;
-    if(k < 1.0f) k = 1.0f;
-    if(new_stage) g_sp_k = k;
-    else if(g_sp_k < k) g_sp_k = g_sp_k + 0.01f > k ? k : g_sp_k + 0.01f;   /* eased: no jump at an area edge */
-    else if(g_sp_k > k) g_sp_k = g_sp_k - 0.01f < k ? k : g_sp_k - 0.01f;
-    if(g_sp_k > kmax) g_sp_k = kmax < 1.0f ? 1.0f : kmax;              /* never past the bounds */
-    w = 256.0f * g_sp_k; h = 192.0f * g_sp_k;
-    x = dsx - (w - 256.0f) * 0.5f; y = dsy - (h - 192.0f) * 0.5f;
-    if(x + w > r) x = r - w;
-    if(x < l) x = l;
-    if(y + h > b) y = b - h;
-    if(y < t) y = t;
-    g_cam_x = x; g_cam_y = y;
-    g_view_row_ofs = (int)(dsy - y + 0.5f);
-    g_bg_zoom = g_sp_k > 1.001f ? g_sp_k : 0.0f;   /* the zone BG: the DS screen's, scaled to the window (level.c) */
-    render_set_view(0.0f, 0.0f, 640.0f, 480.0f, 2.5f / g_sp_k, 0);
-    ui_set_world_scale(2.5f / g_sp_k);
+    if (dsx < l) l = floorf(dsx);
+    if (dsy < t) t = floorf(dsy);
+    if (dsx + 256 > r) r = dsx + 256;
+    if (dsy + 192 > b) b = dsy + 192;
+
+    if (portrait) {
+        /* Seamless Portrait Mode: 256 x 384 (2:3) at native 1.0x when landscape
+         * zoom is at default 1.25x, preserving user zoom adjustments above that. */
+        float target = srpc_display.zoom <= 125 ? 1.0f : srpc_display.zoom / 125.0f;
+        sp_view = srpc_frame_view_portrait(sp_view, reset || ui_is_paused(), target, cx, cy, l, t, r, b);
+        g_cam_x = sp_view.x;
+        g_cam_y = sp_view.y;
+        g_view_row_ofs = (int)floorf(dsy - sp_view.y + 0.5f);
+        g_bg_zoom = 0.0f;
+        render_set_view(0, 240.0f - sp_view.height * 0.5f, 640.0f, sp_view.height, 2.5f / sp_view.zoom, 0);
+    } else {
+        float aspect = sp_active ? srpc_stage_aspect() : 4.0f / 3;
+        float target = sp_active ? srpc_display.zoom / 100.0f : 1.25f;
+        sp_view = srpc_frame_view(sp_view, reset || ui_is_paused(), target, aspect, cx, cy, l, t, r, b);
+        g_cam_x = sp_view.x;
+        g_cam_y = sp_view.y;
+        g_view_row_ofs = (int)floorf(dsy - sp_view.y + 0.5f);
+        g_bg_zoom = sp_view.zoom;
+        render_set_view(320.0f - sp_view.width * 0.5f, 0, sp_view.width, 480, 2.5f / sp_view.zoom, 0);
+    }
+    ui_set_world_scale(VIEW_SCALE);
+}
+
+/* Temporary pause adjustments deliberately leave launcher preferences intact. */
+static void sp_pause_controls(const InputState *in)
+{
+    int step = !!(in->pressed & IN_RIGHT) - !!(in->pressed & IN_LEFT);
+    int rotate = !!(in->pressed & IN_R) - !!(in->pressed & IN_L);
+    srpc_display.zoom = (int)srpc_limit(srpc_display.zoom + step * 25, 100, 200);
+    srpc_display.camera = (srpc_display.camera + rotate + 3) % 3;
+}
+
+/* Rasterize the small pause legend only when the user changes a value.
+ * Reuse the game's 8 px lettering and the same texture for the whole run. */
+static Texture sp_legend;
+static void sp_pause_legend(void)
+{
+    static int last_zoom, last_mode;
+    static const char *const modes[] = {"ADAPTIVE", "DS", "CENTER"};
+    if (!sp_legend.ptr || last_zoom != srpc_display.zoom || last_mode != srpc_display.camera) {
+        char line[48];
+        unsigned char mask[256 * 8];
+        uint16_t pixels[256 * 32] = {0};
+        for (int row = 0; row < 2; ++row) {
+            if (row) snprintf(line, sizeof line, "L/R   CAMERA   %s", modes[srpc_display.camera]);
+            else snprintf(line, sizeof line, "LEFT/RIGHT   ZOOM   %d.%02dX",
+                          srpc_display.zoom / 100, srpc_display.zoom % 100);
+            int width = menus_text_mask(line, mask, 256, 8);
+            if (width <= 0) return;
+            for (int y = 0; y < 8; ++y)
+                for (int x = 0; x < width; ++x)
+                    if (mask[y * 256 + x])
+                        pixels[(5 + 14*row + y)*256 + (256-width)/2 + x] = row ? 0xf6ff : 0xffff;
+        }
+        if (!sp_legend.ptr) {
+            sp_legend.ptr = pvr_mem_malloc(sizeof pixels);
+            if (!sp_legend.ptr) return;
+            sp_legend.w = 256; sp_legend.h = 32;
+            sp_legend.fmt = PVR_TXRFMT_ARGB4444; sp_legend.bytes = sizeof pixels;
+        }
+        pvr_txr_load(pixels, sp_legend.ptr, sizeof pixels);
+        last_zoom = srpc_display.zoom;
+        last_mode = srpc_display.camera;
+    }
+    draw_rect_screen(NULL, PVR_LIST_TR_POLY, 147, 324, 346, 52, 0, 0, 0, 0, 165, 0xff25dfff);
+    draw_rect_screen(NULL, PVR_LIST_TR_POLY, 149, 326, 342, 48, 0, 0, 0, 0, 166, 0xff021540);
+    draw_rect_screen(&sp_legend, PVR_LIST_TR_POLY, 128, 326, 384, 48, 0, 0, 256, 32, 167, 0xffffffff);
 }
 /* Draw the two original camera windows, not two copies of the DC
  * continuous camera. The first pass is the companion, the second the player,
@@ -1768,6 +1834,7 @@ int main(int argc, char **argv)
              * collision's own limits, which the probes read from the bound map */
             g_map.left = g_dcp_world.map_left; g_map.right = g_dcp_world.map_right;
         }
+        if(ui_is_paused() && sp_active && sp_view_eligible(ok, stage)) sp_pause_controls(&in);
         if(ok && g_player_ok) { ui_update(&in, &g_player); stage_lcd(); }
         if(ok && g_player_ok) overlay_cutscene_frame(&in);   /* boss talks: System_Freeze while active */
         if(ok && g_player_ok && !ui_is_paused() && !ui_world_frozen() && !cutscene_active()) {
@@ -1915,9 +1982,11 @@ int main(int argc, char **argv)
             }
             sp_last_stage = ok ? stage : -1;
             if(ok && g_dcp_world.frame == 300)   /* one log line a stage: the view in use */
-                printf("sp view: %s k %.3f (eligible %d, mode %d, boss %d)\n", k_stages[stage], (double)g_sp_k,
-                       sp_view_eligible(ok, stage), (int)g_dcp_world.mode, g_is_boss);
+                printf("sp view: %s %.1fx%.1f world, k %.3f (active %d, camera %d, boss %d)\n",
+                       k_stages[stage], VIEW_W, VIEW_H, sp_view.zoom, sp_active, srpc_display.camera, g_is_boss);
         }
+        srpc_boss_view = g_is_boss && g_boss_started && !g_demo && !cutscene_active() &&
+                         ui_state() == UI_PLAYING ? srpc_display.boss_zoom : 100;
         ui_set_camera(g_cam_x, g_cam_y);
 
         { uint64_t t0 = timer_us_gettime64(); if(ok && g_obj_ok) objects_models_prepare(); frameprof_add(FP_D_OMODEL, (uint32_t)(timer_us_gettime64() - t0)); }   /* object model / 3D BAC loads, texture uploads, outside the lists */
@@ -1977,17 +2046,19 @@ int main(int argc, char **argv)
             if(ok && !g_is_boss) zonefx_draw_tr();   /* Water Palace: surface sprites (ZoneFx_Zone2_DrawSprites) */
         }
         if(g_flash > 0) {
-            draw_rect_screen(NULL, PVR_LIST_TR_POLY, 0, 0, 640, 480, 0, 0, 0, 0, 95.0f,
+            draw_rect_screen(NULL, PVR_LIST_TR_POLY, VIEW_OX, VIEW_OY, g_view_w, g_view_h, 0, 0, 0, 0, 95.0f,
                              ((uint32_t)(g_flash * 15) << 24) | 0xffffff);
             if(!ui_is_paused()) g_flash--;
         }
         { uint64_t t0 = timer_us_gettime64(); if(ok && g_player_ok) ui_draw_tr(); g_dprof[4] += timer_us_gettime64() - t0; frameprof_add(FP_D_BG + 4, (uint32_t)(timer_us_gettime64() - t0)); }
+        if(sp_active && ui_is_paused()) sp_pause_legend();
         if(cutscene_active() && !cutscene_is_fullscreen()) cutscene_draw_list(PVR_LIST_TR_POLY);
         if(ok && g_player_ok && !g_model_ok)
             draw_sprite_world(NULL, PVR_LIST_TR_POLY, g_player.x / 256.0f - 8, g_player.y / 256.0f - 28, 16, 28, 0, 0, 0, 0, 0, 3.0f, 0xc02060ff);
         render_end_list();
         g_prof[2] += timer_us_gettime64() - t_draw0;
         { uint64_t t1 = timer_us_gettime64(); render_end_frame(); g_prof[2] += timer_us_gettime64() - t1; sp_view_end();
+          srpc_boss_view = 100;
           if(sp_pair) { srpc_screen(0); zonefx_pair_select(2); camera_apply(); }
           frameprof_add(FP_DRAW, (uint32_t)(timer_us_gettime64() - t_draw0)); }
         audio_update();

@@ -8,20 +8,6 @@ import java.io.IOException
 import kotlin.math.roundToInt
 
 internal data class AudioLevels(val music: Int = 100, val sfx: Int = 100)
-internal data class DisplaySettings(val fill: Boolean = false, val fps120: Boolean = false,
-                                    val dualScreen: Boolean = false, val stackedScreens: Boolean = false) {
-    val dualMode get() = when {
-        !dualScreen -> 0
-        stackedScreens -> 2
-        else -> 1
-    }
-    val dualLabel get() = when (dualMode) {
-        1 -> "SIDE BY SIDE"
-        2 -> "STACKED"
-        else -> "OFF"
-    }
-    fun nextLayout() = copy(dualScreen = dualMode != 2, stackedScreens = dualMode == 1)
-}
 
 /**
  * SDL exits its process on quit. Read one consistent snapshot when either the
@@ -39,7 +25,8 @@ class AppSettings(context: Context) {
         data.optBoolean(KEY_FILL_SCREEN, false),
         data.optBoolean("fps_120", false),
         data.optBoolean("dual_screen", false),
-        data.optBoolean("stacked_screens", false)
+        data.optBoolean("stacked_screens", false),
+        DisplayOption.entries.associateWith { data.optInt(it.key, it.default) }
     )
     internal val gamepad get() = GamepadBindings.parse(data.optString("gamepad", ""))
     val noMods get() = data.optBoolean("no_mods", false)
@@ -48,9 +35,7 @@ class AppSettings(context: Context) {
         data.optInt("sfx_volume", 100).coerceIn(0, 100)
     )
 
-    internal fun touchLayout(): TouchLayout {
-        val opacity = data.optDouble(KEY_TOUCH_OPACITY, .55).takeIf { it.isFinite() } ?: .55
-        val buttons = data.optJSONObject("touch_layout")
+    private fun parsePositions(buttons: JSONObject?): Map<Control, Placement> {
         val positions = mutableMapOf<Control, Placement>()
         for (key in Control.entries) {
             val p = buttons?.optJSONObject(key.name) ?: continue
@@ -59,7 +44,25 @@ class AppSettings(context: Context) {
             val size = p.optInt("size", 100).coerceIn(Placement.MIN_SIZE, Placement.MAX_SIZE)
             positions[key] = Placement(x, y, size)
         }
-        return TouchLayout(positions, (opacity.coerceIn(.1, 1.0) * 100).roundToInt())
+        return positions
+    }
+
+    private fun encodePositions(positions: Map<Control, Placement>): JSONObject {
+        val buttons = JSONObject()
+        for ((key, p) in positions) {
+            buttons.put(key.name, JSONObject().put("x", p.x?.toDouble())
+                .put("y", p.y?.toDouble()).put("size", p.size))
+        }
+        return buttons
+    }
+
+    internal fun touchLayout(): TouchLayout {
+        val opacity = data.optDouble(KEY_TOUCH_OPACITY, .55).takeIf { it.isFinite() } ?: .55
+        return TouchLayout(
+            parsePositions(data.optJSONObject("touch_layout")),
+            (opacity.coerceIn(.1, 1.0) * 100).roundToInt(),
+            parsePositions(data.optJSONObject("touch_layout_portrait"))
+        )
     }
 
     fun saveNoMods(enabled: Boolean) {
@@ -69,14 +72,10 @@ class AppSettings(context: Context) {
 
     internal fun saveOptions(touchEnabled: Boolean, layout: TouchLayout, display: DisplaySettings,
                              audio: AudioLevels, gamepad: GamepadBindings) {
-        val buttons = JSONObject()
-        for ((key, p) in layout.positions) {
-            buttons.put(key.name, JSONObject().put("x", p.x?.toDouble())
-                .put("y", p.y?.toDouble()).put("size", p.size))
-        }
         data.put(KEY_TOUCH_ENABLED, touchEnabled)
             .put(KEY_TOUCH_OPACITY, layout.opacity / 100.0)
-            .put("touch_layout", buttons)
+            .put("touch_layout", encodePositions(layout.positions))
+            .put("touch_layout_portrait", encodePositions(layout.portraitPositions))
             .put(KEY_FILL_SCREEN, display.fill)
             .put("fps_120", display.fps120)
             .put("dual_screen", display.dualScreen)
@@ -84,6 +83,7 @@ class AppSettings(context: Context) {
             .put("gamepad", gamepad.csv)
             .put("music_volume", audio.music)
             .put("sfx_volume", audio.sfx)
+        for (option in DisplayOption.entries) data.put(option.key, display[option])
         write()
     }
 

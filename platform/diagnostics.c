@@ -61,6 +61,7 @@ int srpc_game_printf(const char *format, ...) {
     va_list ap;
     va_start(ap, format);
     if (!strncmp(format, "stage %s: load ", 15) || !strncmp(format, "zonefx:", 7) ||
+        !strncmp(format, "sp view:", 8) ||
         !strncmp(format, "player model:", 13) || !strncmp(format, "boss: %s", 8) ||
         !strncmp(format, "objects: %s", 11) || !strncmp(format, "player tables:", 14)) {
         char line[512];

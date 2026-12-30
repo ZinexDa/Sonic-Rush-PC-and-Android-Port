@@ -28,7 +28,7 @@ function button(label, key, run, cls = 'tool', title = label) {
   b.ariaLabel = title;
   b.dataset.key = key;
   b.append(el('span', '', label));
-  b.onclick = () => { if (!busy) run(); };
+  b.onclick = event => { if (!busy) run(event); };
   return b;
 }
 
@@ -154,6 +154,7 @@ function returnHome() {
   if (busy || state.running) return;
   if (view === 'home') tauri.window.getCurrentWindow().close();
   else if (view === 'assign') go('gamepad', 'pad-' + padButton);
+  else if (view === 'camera' || view === 'hud') go('display', view);
   else if (['saves', 'keyboard', 'gamepad', 'display', 'audio'].includes(view)) {
     const page = view;
     go('options');
@@ -372,7 +373,7 @@ function draw(focus) {
   $('#padBack').textContent = view === 'home' ? 'Exit' : 'Back';
   $('#orderHint').hidden = view !== 'mods' || count < 2;
   showHints(padHints);
-  ({home, data, options, saves, mods, keyboard, gamepad, assign, display, audio})[view]();
+  ({home, data, options, saves, mods, keyboard, gamepad, assign, display, camera, hud, audio})[view]();
   if (!state.running) focusItem(focus);
 }
 
@@ -423,7 +424,7 @@ function navigate(key, shift = false, gamepad = false) {
   }
   const vertical = key === 'ArrowDown' || key === 'ArrowUp';
   const delta = key === 'ArrowRight' || key === 'ArrowDown' ? 1 : -1;
-  if (['audio', 'keyboard', 'gamepad', 'assign', 'display'].includes(view))
+  if (['audio', 'keyboard', 'gamepad', 'assign', 'display', 'camera', 'hud'].includes(view))
     return navigateOptions(current, vertical, delta);
   if (shift && vertical && row) return move(state.mods[Number(row.dataset.index)], delta);
   const tools = current?.closest('.tools');

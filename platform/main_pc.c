@@ -1,6 +1,8 @@
 /* PC / Android entry point for Sonic Rush native port (wraps dreamcast/game/src/main.c). */
 #include "sdl_compat.h"
 #include "platform.h"
+#include "compat/rush_display.h"
+#include "../dreamcast/dreamcast/game/engine/render.h"
 #include "mods/mod_args.h"
 #include "../dreamcast/dreamcast/game/engine/pak.h"
 #include <arch/timer.h>
@@ -85,6 +87,30 @@ static int s_midpoint, s_fast, s_dual, s_cooldown;
 static int s_slow_streak;
 static uint64_t s_prev_tick;
 int srpc_dual_requested(void) { return s_dual; }
+
+RushDisplay srpc_display;
+static int display_option(const char *key, int fallback, int min, int max, int step) {
+    const char *value = SDL_getenv(key);
+    if (!value || !*value) return fallback;
+    char *end;
+    long v = strtol(value, &end, 10);
+    return *end || v < min || v > max || (v - min) % step ? fallback : (int)v;
+}
+
+static void read_display_options(void) {
+    s_dual = display_option("RUSH_DUAL_SCREEN", 0, 0, 2, 1);
+    srpc_display.wide = s_dual ? SR_CLASSIC : display_option("RUSH_WIDE", SR_CLASSIC, 0, 4, 1);
+    srpc_display.camera = display_option("RUSH_CAMERA", SR_ADAPTIVE, 0, 2, 1);
+    srpc_display.zoom = display_option("RUSH_ZOOM", 125, 100, 200, 25);
+    int boss = display_option("RUSH_BOSS_ZOOM", 100, 100, 125, 1);
+    srpc_display.boss_zoom = boss == 110 || boss == 125 ? boss : 100;
+    srpc_hud_scale = display_option("RUSH_HUD_SCALE", 100, 75, 200, 25);
+    srpc_hud_position = display_option("RUSH_HUD_POSITION", 0, 0, 1, 1);
+    srpc_hud_mode = display_option("RUSH_HUD_MODE", 0, 0, 2, 1);
+    diagnostics_write("View wide=%d camera=%d zoom=%d boss=%d HUD scale=%d position=%d mode=%d",
+                      srpc_display.wide, srpc_display.camera, srpc_display.zoom, srpc_display.boss_zoom,
+                      srpc_hud_scale, srpc_hud_position, srpc_hud_mode);
+}
 
 #ifdef _WIN32
 /* Windows can coalesce ordinary sleeps to 15.6 ms when the window is
@@ -356,6 +382,7 @@ int main(int argc, char **argv) {
     platform_audio_set_headless(s_headless);
     if (dump_wav && platform_audio_set_dump_wav(dump_wav) != 0)
         SRPC_LOGE("platform: failed to open WAV dump");
+    read_display_options();
     if (platform_sdl_init(s_headless) == 0) {
         if (platform_gl_init() != 0)
             SRPC_LOGE("platform: OpenGL init failed, continuing without rendering");
@@ -364,9 +391,6 @@ int main(int argc, char **argv) {
     /* On Windows SDL_getenv reuses one scratch buffer across calls. */
     const char *fast = SDL_getenv("RUSH_120FPS");
     s_fast = fast && SDL_atoi(fast) == 1;
-    const char *dual = SDL_getenv("RUSH_DUAL_SCREEN");
-    s_dual = dual ? SDL_atoi(dual) : 0;
-    if (s_dual != 1 && s_dual != 2) s_dual = 0;
     diagnostics_write("Display refresh=%d Hz | requested=%d FPS | dual=%d | simulation=60 Hz",
                       platform_refresh_rate(), s_fast ? 120 : 60, s_dual);
     SRPC_LOGI("Sonic Rush: headless=%d max_frames=%d gl=%d",

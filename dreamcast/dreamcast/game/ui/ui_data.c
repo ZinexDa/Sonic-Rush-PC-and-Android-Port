@@ -397,11 +397,15 @@ static void xform(int space, float x, float y, float *ox, float *oy, float *k);
 void ui_space_map(int space, float x, float y, float *ox, float *oy, float *k) { xform(space, x, y, ox, oy, k); }
 static void xform(int space, float x, float y, float *ox, float *oy, float *k) {
     switch (space) {
+    case UI_SP_HUD_CLOCK:
     case UI_SP_HUD_TL:
         *k = HUD_K;
         *ox = s_safe_x0 + x * *k;
         *oy = s_safe_y0 + y * *k;
         break;
+    case UI_SP_HUD_LIVES:
+    case UI_SP_HUD_STAR:
+    case UI_SP_HUD_LAPS:
     case UI_SP_HUD_BL:
         *k = HUD_K;
         *ox = s_safe_x0 + x * *k;
@@ -462,7 +466,16 @@ void ui_emit(const UiSpr *s, int space, s32 scale_x, s32 scale_y, int flip, u32 
     if (!variant && s_swap_res >= 0 && s->res == &g_ui_res[s_swap_res] && s->res->pal.blob &&
         idx < s->res->pal.n_images && s->res->pal.image_pal[idx] == s_swap_pal)
         variant = s_swap_var;
-    xform(space, s->x, s->y, &px, &py, &k);
+    /* The single-player view is selected after ui_post_update. Keep floating
+     * points in world coordinates until ui_draw_tr has this frame's camera. */
+#ifdef SRDC_PLATFORM_PREFIX_H
+    if (space == UI_SP_WORLD) {
+        px = s->x;
+        py = s->y;
+        k = 1.0f;
+    } else
+#endif
+        xform(space, s->x, s->y, &px, &py, &k);
     sx = scale_x / 4096.0f * k;
     sy = scale_y / 4096.0f * k;
     /* AnimatorSprite_Draw: image top-left = position - origin; a flip mirrors
@@ -492,6 +505,8 @@ void ui_emit(const UiSpr *s, int space, s32 scale_x, s32 scale_y, int flip, u32 
     q->variant = variant;
     q->layer = g_ui_layer;
     q->screen = g_ui_screen;
+    /* Battle Play already emitted its own final, per-player layout. */
+    q->space = s_hud_kf > 0.0f ? UI_SP_SCREEN : space;
 }
 
 void ui_emit_flat(int space, float x, float y, float w, float h, u32 argb) {
@@ -550,6 +565,7 @@ static void emit_clipped(int tex, int image, int space, float x, float y, float 
     q->image = image;
     q->layer = g_ui_layer;
     q->screen = g_ui_screen;
+    q->space = space;
 }
 
 void ui_emit_image(int res, int image, int space, float x, float y, float cx0, float cy0, float cx1, float cy1,

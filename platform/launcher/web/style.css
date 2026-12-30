@@ -169,12 +169,23 @@ main:is([data-view="keyboard"],[data-view="gamepad"],[data-view="assign"]) #cont
 .pad-grid .binding { grid-template-columns: 53% 1fr }
 .pad-grid .binding b { font-size: .94rem; line-height: 1.6rem; padding: 0 }
 .pad-grid .slot { font-size: .95rem }
-main[data-view="display"] #content { width: min(89%, 57vh); gap: 3.6vh }
-main[data-view="display"] #content > .mod-switch { padding: .75rem .9rem; font-size: .94rem }
-.screen-layout {
-  background: #002167; color: var(--gold); font-size: .69rem; line-height: 1.82rem;
-  min-width: 9.35rem; white-space: nowrap; box-shadow: inset 0 0 0 .12rem #001449;
+main:is([data-view="display"],[data-view="camera"],[data-view="hud"]) #content {
+  width: min(95%, 62vh); gap: 2.8vh;
 }
+main:is([data-view="display"],[data-view="camera"],[data-view="hud"]) #content > .mod-switch {
+  padding: .56rem .7rem; font-size: .82rem; white-space: nowrap;
+}
+main[data-view="display"] .choice { width: min(84%, 43vh) }
+.screen-layout {
+  background: #002167; color: var(--gold); font-size: .66rem; line-height: 1.82rem;
+  min-width: 10.3rem; white-space: nowrap; box-shadow: inset 0 0 0 .12rem #001449;
+  display: flex; justify-content: space-between; align-items: center; padding: 0 .42rem;
+}
+.screen-layout::before, .screen-layout::after {
+  content: ""; width: .35rem; height: .64rem; background: #5bdcff;
+  clip-path: polygon(0 50%,100% 0,100% 100%);
+}
+.screen-layout::after { transform: scaleX(-1) }
 .slot {
   font: 700 .83rem/1 Arial,sans-serif; text-shadow: 0 1px #001793;
   padding: 0; height: 79%; border-width: .1rem; box-shadow: 0 .07rem #030629;

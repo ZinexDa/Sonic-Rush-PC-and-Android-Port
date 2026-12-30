@@ -73,4 +73,26 @@ class TouchLayoutTest {
             input.end(9)
         }
     }
+
+    @Test fun portraitLayoutPlacesControlsInBottomDeckAndStaysIndependentOfLandscape() {
+        val portrait = TouchGeometry(TouchLayout(), 1200f, 2670f)
+        assertTrue(portrait.portrait)
+        // Every default portrait button sits inside the bottom control deck (below 2:3 viewport ~1900px)
+        for (b in portrait.buttons.values) {
+            assertTrue("${b.key} top=${b.y - b.ry} overlaps gameplay", b.y - b.ry >= 1880f)
+            assertTrue("${b.key} out of horizontal bounds", b.x - b.rx >= 0f && b.x + b.rx <= 1200f)
+            assertTrue("${b.key} out of vertical bounds", b.y + b.ry <= 2670f)
+        }
+        // Moving or resizing a button in portrait leaves landscape untouched, and vice versa.
+        val editedPortrait = portrait.move(TouchLayout(), Control.A, 900f, 2200f).resize(Control.A, 130, portrait = true)
+        assertEquals(100, editedPortrait.get(Control.A, portrait = false).size)
+        assertNull(editedPortrait.get(Control.A, portrait = false).x)
+        assertEquals(130, editedPortrait.get(Control.A, portrait = true).size)
+        assertEquals(900f / 1200f, editedPortrait.get(Control.A, portrait = true).x!!, .001f)
+        // Resetting portrait clears portrait overrides while preserving landscape overrides.
+        val both = editedPortrait.resize(Control.PAD, 120, portrait = false)
+        val afterReset = both.reset(portrait = true)
+        assertEquals(100, afterReset.get(Control.A, portrait = true).size)
+        assertEquals(120, afterReset.get(Control.PAD, portrait = false).size)
+    }
 }

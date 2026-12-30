@@ -234,6 +234,7 @@ typedef struct UiQuad {
     int variant;
     int layer;
     int screen;            /* 0 DS main screen, 1 composed in from the sub screen */
+    int space;             /* native layout anchor; the viewport is final only at draw time */
 } UiQuad;
 int ui_debug_quads(const UiQuad **out);
 /* Battle Play: one HUD per player (ui_hud.c). Swap the HUD work around each player's frame (the

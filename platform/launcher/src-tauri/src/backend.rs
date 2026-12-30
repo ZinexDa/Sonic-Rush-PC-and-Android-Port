@@ -29,6 +29,7 @@ pub struct Snapshot {
     no_mods: bool,
     game_options: GameOptions,
     default_keys: options::Keys,
+    default_display: options::DisplaySettings,
     mods: Vec<Value>,
     error: String,
 }
@@ -262,6 +263,7 @@ impl Launcher {
             no_mods: self.no_mods,
             game_options: self.game_options,
             default_keys: options::DEFAULT_KEYS,
+            default_display: options::DisplaySettings::default(),
             mods,
             error,
         })
