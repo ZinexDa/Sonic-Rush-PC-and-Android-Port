@@ -100,8 +100,8 @@ internal class TouchOverlayView(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val pad = input ?: return false
         if (!controlsVisible) return false
+        val pad = input ?: return false
         val i = event.actionIndex
         when (event.actionMasked) {
             MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
@@ -190,8 +190,8 @@ internal class TouchOverlayView(
     private fun drawButton(canvas: Canvas, b: ControlBounds, alpha: Int, unit: Float) {
         val active = currentMask and b.key.bit != 0
         val color = when (b.key) {
-            Control.A -> 0xff1486ec.toInt()
-            Control.B -> 0xffdc304c.toInt()
+            Control.A -> 0xffdc304c.toInt()
+            Control.B -> 0xff1486ec.toInt()
             Control.X -> 0xffdc8d00.toInt()
             Control.Y -> 0xff198d50.toInt()
             else -> 0xff263e61.toInt()

@@ -26,18 +26,25 @@ internal class TouchEditor(
     private val art: RushArt,
     layout: TouchLayout,
     private val screen: DisplaySettings,
-    done: (TouchLayout) -> Unit
+    touchEnabled: Boolean,
+    done: (TouchLayout, Boolean) -> Unit
 ) : FrameLayout(context) {
     private val preview = TouchOverlayView(context, layout)
     private val panel = LinearLayout(context)
     private val edit = RushButton(context, art, "EDIT", true) { showPanel() }
     private val sizeText = caption()
     private val opacityText = caption()
-    private val hint = caption().apply { text = "Drag buttons to move. Tap empty space to hide this panel." }
+    private val hint = caption()
     private var key = Control.PAD
+    private var buttonsEnabled = touchEnabled
+    private var padHint = false
     private var testing = false
     private var beforeMove: TouchLayout? = null
     private val actions = LinearLayout(context)
+    private val buttonsToggle = RushSwitch(context, art, touchEnabled, "All buttons", "ALL BUTTONS") { enabled ->
+        buttonsEnabled = enabled
+        applyButtonsVisibility()
+    }
     private val portrait get() = height > width
     private val size = slider(Placement.MAX_SIZE - Placement.MIN_SIZE) { value ->
         preview.controls = preview.controls.resize(key, value + Placement.MIN_SIZE, portrait)
@@ -59,7 +66,7 @@ internal class TouchEditor(
         setWillNotDraw(false)
         isMotionEventSplittingEnabled = false
         addView(preview, LayoutParams(-1, -1))
-        preview.setOnTouchListener { _, event -> !testing && drag(event) }
+        preview.setOnTouchListener { _, event -> !testing && buttonsEnabled && drag(event) }
 
         panel.orientation = LinearLayout.VERTICAL
         panel.isClickable = true
@@ -70,12 +77,13 @@ internal class TouchEditor(
         }
         addView(panel, LayoutParams(0, 0, Gravity.CENTER))
         fun row(view: View, weight: Float) = panel.addView(view, LinearLayout.LayoutParams(-1, 0, weight))
-        row(RushTitle(context, art, "EDIT CONTROLS"), 17f)
-        row(hint, 12f)
-        row(sizeText, 9f)
-        row(size, 16f)
-        row(opacityText, 9f)
-        row(opacity, 16f)
+        row(RushTitle(context, art, "EDIT CONTROLS"), 14f)
+        row(hint, 11f)
+        row(buttonsToggle, 14f)
+        row(sizeText, 8f)
+        row(size, 13f)
+        row(opacityText, 8f)
+        row(opacity, 13f)
         fun action(caption: String, primary: Boolean = false, click: () -> Unit) {
             actions.addView(RushButton(context, art, caption, primary, click = click),
                 LinearLayout.LayoutParams(0, -1, 1f))
@@ -83,9 +91,12 @@ internal class TouchEditor(
         action("RESET") {
             preview.controls = preview.controls.reset(portrait).copy(opacity = 55)
             key = Control.PAD
+            buttonsEnabled = true
+            buttonsToggle.isChecked = true
             showPanel()
         }
         action("TEST") {
+            if (!buttonsEnabled) return@action
             testing = true
             panel.visibility = INVISIBLE
             preview.selected = null
@@ -93,8 +104,8 @@ internal class TouchEditor(
             if (!isInTouchMode) edit.requestFocus()
             invalidate()
         }
-        action("DONE", true) { done(preview.controls) }
-        row(actions, 21f)
+        action("DONE", true) { done(preview.controls, buttonsEnabled) }
+        row(actions, 19f)
         addView(edit, LayoutParams(0, 0, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         showPanel()
     }
@@ -124,17 +135,49 @@ internal class TouchEditor(
         opacity.contentDescription = opacityText.text
     }
 
+    private fun updateHint() {
+        hint.text = when {
+            !buttonsEnabled -> "ALL BUTTONS HIDDEN. Tap DONE to keep hidden, or switch ON to show."
+            padHint -> "L/R  Select button     X  Move     Left/right  Adjust"
+            else -> "Drag buttons to move. Tap empty space to hide this panel."
+        }
+    }
+
+    private fun applyButtonsVisibility() {
+        preview.controlsVisible = buttonsEnabled
+        preview.selected = if (buttonsEnabled) key else null
+        val dimAlpha = if (buttonsEnabled) 1f else .45f
+        sizeText.alpha = dimAlpha
+        size.alpha = dimAlpha
+        size.isEnabled = buttonsEnabled
+        size.isFocusable = buttonsEnabled
+        opacityText.alpha = dimAlpha
+        opacity.alpha = dimAlpha
+        opacity.isEnabled = buttonsEnabled
+        opacity.isFocusable = buttonsEnabled
+        actions.getChildAt(1).apply {
+            isEnabled = buttonsEnabled
+            isFocusable = buttonsEnabled
+            alpha = dimAlpha
+        }
+        buttonsToggle.contentDescription = if (buttonsEnabled) "All buttons shown" else "All buttons hidden"
+        updateHint()
+        invalidate()
+    }
+
     private fun showPanel() {
         beforeMove = null
         preview.releaseTouches()
         testing = false
         panel.visibility = VISIBLE
         edit.visibility = GONE
-        preview.selected = key
         size.progress = preview.controls.get(key, portrait).size - Placement.MIN_SIZE
         opacity.progress = preview.controls.opacity - 10
         updateLabels()
-        if (!isInTouchMode && !panel.hasFocus()) size.requestFocus()
+        applyButtonsVisibility()
+        if (!isInTouchMode && !panel.hasFocus()) {
+            (if (buttonsEnabled) size else buttonsToggle).requestFocus()
+        }
         invalidate()
     }
 
@@ -158,16 +201,19 @@ internal class TouchEditor(
             if (action == PadAction.CONFIRM) showPanel()
             return
         }
-        hint.text = "L/R  Select button     X  Move     Left/right  Adjust"
-        val focused = panel.findFocus() ?: size
+        padHint = true
+        updateHint()
+        val focused = panel.findFocus() ?: if (buttonsEnabled) size else buttonsToggle
         focused.requestFocusFromTouch()
         when (action) {
             PadAction.MOVE -> {
+                if (!buttonsEnabled) return
                 beforeMove = preview.controls
                 panel.visibility = INVISIBLE
                 invalidate()
             }
             PadAction.PREVIOUS, PadAction.NEXT -> {
+                if (!buttonsEnabled) return
                 val count = Control.entries.size
                 val delta = if (action == PadAction.NEXT) 1 else -1
                 key = Control.entries[(key.ordinal + delta + count) % count]
@@ -181,24 +227,32 @@ internal class TouchEditor(
             }
             PadAction.UP, PadAction.DOWN -> {
                 val next = when (focused) {
-                    size -> if (dy > 0) opacity else size
+                    buttonsToggle -> if (dy > 0) (if (buttonsEnabled) size else actions.getChildAt(2)) else buttonsToggle
+                    size -> if (dy > 0) opacity else buttonsToggle
                     opacity -> if (dy > 0) actions.getChildAt(2) else size
-                    else -> if (dy < 0) opacity else focused
+                    else -> if (dy < 0) (if (buttonsEnabled) opacity else buttonsToggle) else focused
                 }
                 next.requestFocusFromTouch()
             }
             PadAction.LEFT, PadAction.RIGHT -> when (focused) {
-                size -> {
+                buttonsToggle -> if (dx != 0 && buttonsEnabled != (dx > 0)) {
+                    buttonsToggle.isChecked = dx > 0
+                }
+                size -> if (buttonsEnabled) {
                     preview.controls = preview.controls.resize(key, preview.controls.get(key, portrait).size + 5 * dx, portrait)
                     showPanel()
                 }
-                opacity -> {
+                opacity -> if (buttonsEnabled) {
                     val value = (preview.controls.opacity + 5 * dx).coerceIn(10, 100)
                     preview.controls = preview.controls.copy(opacity = value)
                     showPanel()
                 }
-                else -> actions.getChildAt((actions.indexOfChild(focused) + dx).coerceIn(0, 2))
-                    .requestFocusFromTouch()
+                else -> {
+                    val index = if (buttonsEnabled) {
+                        (actions.indexOfChild(focused) + dx).coerceIn(0, 2)
+                    } else if (dx < 0) 0 else 2
+                    actions.getChildAt(index).requestFocusFromTouch()
+                }
             }
             PadAction.BACK -> Unit // Handled by SetupActivity.
         }
@@ -220,7 +274,8 @@ internal class TouchEditor(
                     showPanel()
                     return true
                 }
-                hint.text = "Drag buttons to move. Tap empty space to hide this panel."
+                padHint = false
+                updateHint()
                 startX = event.x
                 startY = event.y
                 pointer = event.getPointerId(0)
@@ -274,11 +329,11 @@ internal class TouchEditor(
         val isTall = h > w
         val unit = if (isTall) min(w * 1.04f, h * .55f) else min(w / 1.6f, h.toFloat())
         panel.layoutParams.width = (unit * .85f).roundToInt()
-        panel.layoutParams.height = (unit * .62f).roundToInt()
+        panel.layoutParams.height = (unit * .70f).roundToInt()
         val padding = (unit * .022f).roundToInt()
         panel.setPadding(padding, padding, padding, padding)
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_PX, unit * .029f)
-        for (label in listOf(sizeText, opacityText)) label.setTextSize(TypedValue.COMPLEX_UNIT_PX, unit * .039f)
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_PX, unit * .028f)
+        for (label in listOf(sizeText, opacityText)) label.setTextSize(TypedValue.COMPLEX_UNIT_PX, unit * .036f)
         edit.layoutParams.width = (unit * .37f).roundToInt()
         edit.layoutParams.height = (unit * .15f).roundToInt()
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
@@ -335,7 +390,11 @@ internal class TouchEditor(
             grid.apply { color = Color.BLACK })
         canvas.restore()
         if (!testing && panel.visibility != VISIBLE && grabbed == null) {
-            val label = if (beforeMove != null) "MOVE ${key.label}   A APPLY   B CANCEL" else "TAP TO SHOW PANEL"
+            val label = when {
+                !buttonsEnabled -> "ALL BUTTONS HIDDEN"
+                beforeMove != null -> "MOVE ${key.label}   A APPLY   B CANCEL"
+                else -> "TAP TO SHOW PANEL"
+            }
             art.label(canvas, label, w / 2f, h * .93f,
                 w * .54f, min(w, h) * .045f, Color.WHITE)
         }

@@ -15,6 +15,12 @@ const SIGNATURE: &[u8; 12] = b"sonic_rush_\0";
 const STRIDE: usize = 0x320;
 const DATA_SIZE: usize = 0x314;
 const IMAGE_SIZE: usize = SIGNATURE.len() + 10 * STRIDE;
+const MAX_IMPORT_SIZE: usize = 524_288 + 512;
+const MAX_FOOTER_SIZE: usize = 512;
+const DESMUME_FOOTER: &[u8] =
+    b"|<--Snip above here to create a raw sav by excluding this DeSmuME savedata footer:|";
+const FORMAT_ERROR: &str =
+    "Choose a valid Sonic Rush .sav or .dsv save file (PC, Android, or Nintendo DS).";
 
 // The standalone Windows game locks byte zero of this same file for its
 // lifetime. Keep the lock separate from the data replaced by atomic renames.
@@ -81,7 +87,7 @@ fn valid_records(s: &[u8]) -> bool {
 // invalid CRCs participates in the counter comparison via the second copy.
 fn validate(image: &[u8]) -> Result<u32> {
     if image.len() != IMAGE_SIZE || !image.starts_with(SIGNATURE) {
-        return Err("Choose an 8,012-byte Sonic Rush .sav from the PC or Android port.".into());
+        return Err(FORMAT_ERROR.into());
     }
     let crc_ok = |s: &[u8]| word(s, 0) == crc32fast::hash(&s[4..DATA_SIZE]);
     let mut latest = 0;
@@ -111,26 +117,63 @@ fn validate(image: &[u8]) -> Result<u32> {
     Ok(counter)
 }
 
+fn is_padding(bytes: &[u8]) -> bool {
+    bytes.iter().all(|&b| matches!(b, 0x00 | 0xff))
+}
+
+fn has_valid_trailer(trailer: &[u8]) -> bool {
+    if trailer.is_empty() {
+        return true;
+    }
+    if let Some(pos) = trailer
+        .windows(DESMUME_FOOTER.len())
+        .position(|w| w == DESMUME_FOOTER)
+    {
+        return trailer.len() - pos <= MAX_FOOTER_SIZE && is_padding(&trailer[..pos]);
+    }
+    is_padding(trailer)
+}
+
+fn normalize_import(bytes: &[u8]) -> Result<Vec<u8>> {
+    if !(IMAGE_SIZE..=MAX_IMPORT_SIZE).contains(&bytes.len())
+        || !has_valid_trailer(&bytes[IMAGE_SIZE..])
+    {
+        return Err(FORMAT_ERROR.into());
+    }
+    let core = &bytes[..IMAGE_SIZE];
+    validate(core)?;
+    Ok(core.to_vec())
+}
+
 // Never allocate based on a user-supplied file size. Read one extra byte to
 // distinguish a valid image from an image with a trailer.
-fn read_image(path: &Path) -> Result<Option<Vec<u8>>> {
+fn read_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>> {
     match path.symlink_metadata() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(disk_error(e)),
         Ok(meta) if !meta.is_file() => return Err("Choose a regular save file.".into()),
         _ => {}
     }
-    let mut bytes = Vec::with_capacity(IMAGE_SIZE + 1);
+    let mut bytes = Vec::with_capacity(limit.min(IMAGE_SIZE + 1));
     File::open(path)
-        .and_then(|f| f.take(IMAGE_SIZE as u64 + 1).read_to_end(&mut bytes))
+        .and_then(|f| f.take(limit as u64).read_to_end(&mut bytes))
         .map_err(disk_error)?;
     Ok(Some(bytes))
+}
+
+fn read_image(path: &Path) -> Result<Option<Vec<u8>>> {
+    read_bounded(path, IMAGE_SIZE + 1)
 }
 
 fn checked(path: &Path) -> Result<Vec<u8>> {
     let bytes = read_image(path)?.ok_or("No save file was found.")?;
     validate(&bytes)?;
     Ok(bytes)
+}
+
+fn checked_import(path: &Path) -> Result<Vec<u8>> {
+    let bytes = read_bounded(path, MAX_IMPORT_SIZE + 1)?.ok_or("No save file was found.")?;
+    normalize_import(&bytes)
 }
 
 #[derive(Serialize, Clone)]
@@ -197,7 +240,7 @@ impl Launcher {
             return Err(BUSY.into());
         }
         let guard = lock(&self.root.join(CURRENT))?;
-        let bytes = checked(path)?;
+        let bytes = checked_import(path)?;
         // Preserve exactly what was checked, even if the removable drive is
         // disconnected while the user reads the confirmation.
         self.pending_save = Some(PendingImport {

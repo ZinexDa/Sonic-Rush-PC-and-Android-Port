@@ -107,6 +107,15 @@ static TcWork s_tc;
 
 int StageTitleCard_IsActive(void) { return s_tc.active; }
 int ui_titlecard_started(void) { return !s_tc.active || (s_tc.flags & 0x20000000u) != 0; }
+void ui_titlecard_sync_player(DcPlayer *p) {
+    if (!s_tc.active || !p)
+        return;
+    s_tc.obj = p;
+    s_tc.x480 = p->x;
+    s_tc.y484 = p->y;
+    if (!(s_tc.flags & 0x20000000u))
+        p->pf |= 0x600000u; /* NOINPUT | NOTENSION */
+}
 /* Task_Destroy: the title-card destructor releases its BG (VRAM) */
 void StageTitleCard_Destroy(void) { s_tc.active = 0; ui_tcbg_free(); }
 

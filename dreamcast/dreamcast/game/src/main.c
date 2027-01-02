@@ -240,6 +240,16 @@ static void spawn_player(Level *lv)
     dcp_bind_map(&g_map);
     memset(&g_player, 0, sizeof(g_player));
     dcp_player_create(&g_player, g_chara, 0, sx, sy);
+    if(!g_ss.active) {
+        /* ui_stage_start() clears g_dcp_world.flags after objects_respawn_view(); clear the
+         * previous act's checkpoint-restart bit now so PlayerStart_Create doesn't keep stale
+         * coordinates, and seed check_x/check_y in case PlayerStart isn't in the initial view. */
+        g_dcp_world.flags &= ~2u;
+        g_dcp_world.check_x = sx;
+        g_dcp_world.check_y = sy;
+        g_obj_stage.check_x = sx;
+        g_obj_stage.check_y = sy;
+    }
     if(g_dbg_spawn_tension >= 0) { g_player.tension = (s16)g_dbg_spawn_tension; g_dbg_spawn_tension = -1;
         dcp_add_tension(&g_player, 0);   /* test builds: a full gauge starts the tension max glow (0x140 frames) */
         if(g_dbg_spawn_boost) dcp_start_boost(&g_player); }   /* 4th value 1: and the boost (special ring entry) */
@@ -318,8 +328,14 @@ static void boss_stage_restart(Level *lv)
     int sx = 128, sy = 128;
     for(i = 0; i < lv->hdr->num_objects; i++)
         if(obj[i].type == 114) { sx = obj[i].x; sy = obj[i].y; break; }   /* PlayerStart */
+    g_dcp_world.flags &= ~2u;
+    g_dcp_world.check_x = sx;
+    g_dcp_world.check_y = sy;
+    g_obj_stage.check_x = sx;
+    g_obj_stage.check_y = sy;
     memset(&g_player, 0, sizeof(g_player));
     dcp_player_create(&g_player, g_chara, 0, sx, sy);
+    ui_titlecard_sync_player(&g_player);
     objects_shutdown();
     if(g_model_ok) dcp_model_attach(&g_dcp_model, &g_player);
     g_obj_ok = objects_init(&g_map, lv->data) == 0;

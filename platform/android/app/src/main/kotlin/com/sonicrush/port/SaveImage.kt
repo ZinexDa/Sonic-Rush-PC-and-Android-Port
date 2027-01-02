@@ -1,5 +1,6 @@
 package com.sonicrush.port
 
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.IOException
@@ -13,7 +14,13 @@ internal object SaveImage {
     private val signature = "sonic_rush_\u0000".toByteArray(Charsets.US_ASCII)
     private const val STRIDE = 0x320
     const val SIZE = 12 + 10 * STRIDE
-    private const val SIZE_ERROR = "Choose an 8,012-byte .sav exported by the PC or Android launcher."
+    private const val MAX_IMPORT_SIZE = 524_288 + 512
+    private const val MAX_FOOTER_SIZE = 512
+    private val desmumeFooter =
+        "|<--Snip above here to create a raw sav by excluding this DeSmuME savedata footer:|"
+            .toByteArray(Charsets.US_ASCII)
+    private const val SIZE_ERROR =
+        "Choose a valid Sonic Rush .sav or .dsv save file (PC, Android, or Nintendo DS)."
 
     class Invalid(message: String) : IOException(message)
 
@@ -28,6 +35,59 @@ internal object SaveImage {
         if (input.read() != -1) throw Invalid(SIZE_ERROR)
         validate(bytes)
         return bytes
+    }
+
+    /**
+     * Read and normalize a user-selected .sav or .dsv import stream. Accepts
+     * exact 8,012-byte port saves, 0x00/0xFF-padded Nintendo DS emulator saves,
+     * and DeSmuME .dsv files up to 524,800 bytes, returning the 8,012-byte image.
+     */
+    fun readImport(input: InputStream): ByteArray {
+        val out = ByteArrayOutputStream(SIZE)
+        val buffer = ByteArray(8192)
+        while (out.size() <= MAX_IMPORT_SIZE) {
+            val remaining = MAX_IMPORT_SIZE + 1 - out.size()
+            val read = input.read(buffer, 0, minOf(buffer.size, remaining))
+            if (read == -1) break
+            out.write(buffer, 0, read)
+        }
+        return normalizeImport(out.toByteArray())
+    }
+
+    fun normalizeImport(bytes: ByteArray): ByteArray {
+        if (bytes.size < SIZE || bytes.size > MAX_IMPORT_SIZE) throw Invalid(SIZE_ERROR)
+        if (!hasValidTrailer(bytes, SIZE)) throw Invalid(SIZE_ERROR)
+        val core = bytes.copyOf(SIZE)
+        validate(core)
+        return core
+    }
+
+    private fun hasValidTrailer(bytes: ByteArray, start: Int): Boolean {
+        if (bytes.size == start) return true
+        val footerAt = indexOf(bytes, desmumeFooter, start)
+        if (footerAt >= 0) {
+            return bytes.size - footerAt <= MAX_FOOTER_SIZE && isPadding(bytes, start, footerAt)
+        }
+        return isPadding(bytes, start, bytes.size)
+    }
+
+    private fun isPadding(bytes: ByteArray, from: Int, to: Int): Boolean {
+        for (i in from until to) {
+            val v = bytes[i].toInt() and 0xff
+            if (v != 0x00 && v != 0xff) return false
+        }
+        return true
+    }
+
+    private fun indexOf(haystack: ByteArray, needle: ByteArray, start: Int): Int {
+        val limit = haystack.size - needle.size
+        outer@ for (i in start..limit) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return i
+        }
+        return -1
     }
 
     fun validate(bytes: ByteArray) {

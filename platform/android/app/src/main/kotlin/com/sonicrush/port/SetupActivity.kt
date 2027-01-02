@@ -326,7 +326,8 @@ class SetupActivity : Activity() {
         meter = null
         progressLabel = null
         if (page == Page.CONTROLS) {
-            val view = TouchEditor(this, art, layout, screen) { changed ->
+            val view = TouchEditor(this, art, layout, screen, touch) { changed, enabled ->
+                touch = enabled
                 layout = changed
                 if (persistOptions()) go(Page.OPTIONS)
             }
@@ -728,7 +729,7 @@ class SetupActivity : Activity() {
         } else if (request == REQ_SAVE_IMPORT) {
             task("Checking save", job = {
                 try {
-                    contentResolver.openInputStream(uri)?.use { SaveImage.read(it) }
+                    contentResolver.openInputStream(uri)?.use { SaveImage.readImport(it) }
                         ?: throw IOException()
                 } catch (e: SaveImage.Invalid) {
                     throw e

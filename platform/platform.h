@@ -34,6 +34,7 @@ int srpc_dual_requested(void);
 void platform_midpoint(void);
 void platform_input_set_touch_mask(uint32_t mask);
 int platform_input_has_gamepad(void);
+int platform_input_get_pointer(int *ds_x, int *ds_y, int *just_pressed);
 
 /* OpenGL renderer lifecycle & optional screenshot capture */
 int platform_gl_init(void);
@@ -41,6 +42,7 @@ void platform_gl_shutdown(void);
 int platform_gl_save_screenshot(const char *bmp_path);
 void platform_gl_set_fill_screen(int fill);
 void platform_gl_set_touch_visible(int visible);
+void platform_gl_get_viewport(int *x, int *y, int *w, int *h);
 
 /* SDL2 Audio lifecycle & offline WAV verification dump */
 void platform_audio_set_headless(int headless);

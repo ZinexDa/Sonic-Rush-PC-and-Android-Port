@@ -35,6 +35,12 @@ void diagnostics_close(void) {}
 void platform_audio_shutdown(void) {}
 void platform_gl_shutdown(void) {}
 void platform_audio_pause(int paused) { (void)paused; }
+void platform_gl_get_viewport(int *x, int *y, int *w, int *h) {
+    if (x) *x = 0;
+    if (y) *y = 0;
+    if (w) *w = 640;
+    if (h) *h = 480;
+}
 
 static SDL_Joystick *attach(SDL_JoystickType type, int axes, int buttons, int hats) {
     int index = SDL_JoystickAttachVirtual(type, axes, buttons, hats);

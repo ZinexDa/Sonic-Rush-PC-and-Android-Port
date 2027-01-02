@@ -18,12 +18,14 @@ fn lock<'a>(session: &'a Session<'_>) -> Result<MutexGuard<'a, Launcher>> {
 }
 
 // The browser can request a picker, never pass an arbitrary path or command.
-fn pick(window: &WebviewWindow, title: &str, extension: Option<&str>) -> Result<Option<PathBuf>> {
+fn pick_filtered(
+    window: &WebviewWindow,
+    title: &str,
+    filter: Option<(&str, &[&str])>,
+) -> Result<Option<PathBuf>> {
     let dialog = window.dialog().file().set_parent(window).set_title(title);
-    let choice = match extension {
-        Some(ext) => dialog
-            .add_filter(ext.to_uppercase(), &[ext])
-            .blocking_pick_file(),
+    let choice = match filter {
+        Some((name, extensions)) => dialog.add_filter(name, extensions).blocking_pick_file(),
         None => dialog.blocking_pick_folder(),
     };
     choice
@@ -32,6 +34,15 @@ fn pick(window: &WebviewWindow, title: &str, extension: Option<&str>) -> Result<
                 .map_err(|_| "Choose a local file or folder.".to_owned())
         })
         .transpose()
+}
+
+fn pick(window: &WebviewWindow, title: &str, extension: Option<&str>) -> Result<Option<PathBuf>> {
+    let filter = extension.map(|ext| (ext.to_uppercase(), [ext]));
+    pick_filtered(
+        window,
+        title,
+        filter.as_ref().map(|(name, exts)| (name.as_str(), exts.as_slice())),
+    )
 }
 
 // Blocking dialogs and child processes run off the window's UI thread.
@@ -128,7 +139,11 @@ fn set_no_mods(session: Session<'_>, no_mods: bool) -> Result<Snapshot> {
 fn pick_save(window: WebviewWindow, session: Session<'_>) -> Result<Option<String>> {
     let mut app = lock(&session)?;
     app.idle()?;
-    let Some(path) = pick(&window, "Import Sonic Rush save", Some("sav"))? else {
+    let Some(path) = pick_filtered(
+        &window,
+        "Import Sonic Rush save",
+        Some(("Sonic Rush save (.sav, .dsv)", &["sav", "dsv"])),
+    )? else {
         return Ok(None);
     };
     app.prepare_import(&path).map(Some)

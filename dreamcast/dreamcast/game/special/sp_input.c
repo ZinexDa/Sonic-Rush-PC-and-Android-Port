@@ -40,18 +40,23 @@
 #include <string.h>
 #include "sp_internal.h"
 
+#ifdef SRDC_PLATFORM_PREFIX_H
+extern int platform_input_get_pointer(int *ds_x, int *ds_y, int *just_pressed);
+#endif
+
 SpPad g_sp_pad;
 u16 gPad[3];
 
 const char *const sp_qte_names[SP_QTE_COUNT] = {"A", "B", "X", "Y", "L", "R", "UP", "RIGHT", "DOWN", "LEFT"};
 
 enum {
-    SP_STICK_DZ = 40,      /* special-stage dead zone (the engine's is smaller) */
-    SP_STICK_FULL = 124,   /* |x| from here = full tilt (the wall) */
+    SP_STICK_DZ = 40,       /* special-stage dead zone (the engine's is smaller) */
+    SP_STICK_FULL = 124,    /* |x| from here = full tilt (the wall) */
     SP_STICK_EDGE = 0x3a00, /* largest stick target below full tilt (the wall is 0x4000) */
-    SP_DPAD_RATE0 = 0x140, /* pipe angle per frame when a D-pad direction is first pressed (a tap = a fine step) */
-    SP_DPAD_RATE1 = 0x400, /* ... and after SP_DPAD_RAMP frames held (edge to edge in about half a second) */
-    SP_DPAD_RAMP = 24
+    SP_DPAD_RATE0 = 0x240,  /* pipe angle per frame when a D-pad direction is first pressed (576/frame) */
+    SP_DPAD_RATE1 = 0x6c0,  /* ... and after SP_DPAD_RAMP frames held (1728/frame, near DS cap 0x708) */
+    SP_DPAD_RAMP = 10,
+    SP_STICK_STEP_MAX = 0x6c0 /* max stick filter step per frame (no instant wall-launch snap) */
 };
 
 static struct {
@@ -150,13 +155,21 @@ s32 sp_stick_to_angle(int ax) {
     return ax < 0 ? -a : a;
 }
 
-/* low-pass filter of the stick target; the wall target and small steps are taken at once */
+/* smooth low-pass filter with capped step per frame; never snaps instantaneously to +-0x4000 */
 static s32 sp_stick_filter(s32 target) {
     s32 d = target - S.stick_angle;
-    if (target == 0x4000 || target == -0x4000 || (d > -0x100 && d < 0x100))
+    if (d > -0x100 && d < 0x100) {
         S.stick_angle = target;
-    else
-        S.stick_angle += d / 4;
+    } else {
+        s32 step = d / 3;
+        if (step == 0)
+            step = d > 0 ? 1 : -1;
+        if (step > SP_STICK_STEP_MAX)
+            step = SP_STICK_STEP_MAX;
+        else if (step < -SP_STICK_STEP_MAX)
+            step = -SP_STICK_STEP_MAX;
+        S.stick_angle += step;
+    }
     return S.stick_angle;
 }
 
@@ -192,9 +205,14 @@ static void raw_inputs(const InputState *in, int *lt, int *rt, u32 *dpad) {
 
 void sp_input_update(const InputState *in) {
     SpWork *g = gSpecialStageWork;
-    SpObj *p = g ? g->unk18 : NULL;
+    SpObj *p = g ? SpecialStage_GetPlayer() : NULL;
     int lt, rt, lpress, rpress;
+    int px = 0, py = 0, ptr_pressed = 0, ptr_down = 0;
+    int steerable;
     u32 dpad, dpress;
+#ifdef SRDC_PLATFORM_PREFIX_H
+    ptr_down = platform_input_get_pointer(&px, &py, &ptr_pressed);
+#endif
     raw_inputs(in, &lt, &rt, &dpad);
     lpress = sp_trigger_step(&S.lt, lt);
     rpress = sp_trigger_step(&S.rt, rt);
@@ -207,7 +225,7 @@ void sp_input_update(const InputState *in) {
         return;
     if (g->taskC == 0) {
         /* intro: "PRESS START TO BEGIN" (the original accepts any touch) */
-        if (in->pressed & (IN_START | IN_JUMP)) {
+        if ((in->pressed & (IN_START | IN_JUMP)) || ptr_pressed) {
             g_sp_pad.begin = 1;
             if (g->timer == 0x5c)
                 s_legend = 0;   /* the legend was on screen with the prompt */
@@ -219,7 +237,7 @@ void sp_input_update(const InputState *in) {
     if (s_hint && gSpecialStageHud && gSpecialStageHud->unkAE0 >= 0x258)
         s_hint = 0;
     if (p->unk228 == 0xa && p->unk128) {
-        /* Trick Spring sequence open: the numbered inputs only */
+        /* Trick Spring sequence open: numbered inputs plus direct tap on active circle */
         u32 e = 0;
         if (in->pressed & IN_JUMP)
             e |= 1u << 0;
@@ -241,18 +259,65 @@ void sp_input_update(const InputState *in) {
             e |= 1u << 8;
         if (dpress & IN_LEFT)
             e |= 1u << 9;
+        if (ptr_pressed) {
+            SpTrickSeq *seq = SpecialStageTrick_GetSequence(p->unk150);
+            s32 cur = p->unk14C;
+            if (seq && cur >= 0 && cur < seq->count && cur < SP_QTE_COUNT) {
+                const s32 *cir = SP_ROMN(0x02317e80, s32, 3);
+                VecFx32 pt;
+                pt.x = (s32)seq->pts[cur].x << 12;
+                pt.y = (s32)seq->pts[cur].y << 12;
+                pt.z = 0;
+                if (SpecialStage_IsPointInCircle(cir, &pt, px << 12, py << 12))
+                    e |= 1u << cur;
+            }
+        }
         g_sp_pad.qte = e;
         S.dpad_active = 0;
+        S.dpad_hold = 0;
+        S.dpad_dir = 0;
+        S.dpad_angle = (s16)p->unk16;
+        S.stick_angle = (s16)p->unk16;
+        S.stick = 0;
         return;
     }
     /* homing attack */
     if (in->pressed & IN_JUMP)
         g_sp_pad.attack = 1;
-    /* steering */
-    if (in->ax != 0) {
+    if (ptr_pressed && p->unk114 != 0 &&
+        (p->unk228 == 2 || p->unk228 == 4 || p->unk228 == 0x13)) {
+        SpObjList **gm = SpecialStage_GetGimmickManager();
+        if (gm && *gm && SpecialStageGimmick_FindTouched(p, *gm, px, py) != NULL)
+            g_sp_pad.attack = 1;
+    }
+    /* steering: only State_Run (2) with steering enabled and no dash consumes targets.
+     * Reset steering state during Hurt (0x10), HurtRecover (0x11), Dash, Jump, or Trick
+     * so holding a direction never winds up dpad_angle/stick_angle to +-0x4000. */
+    steerable = (p->unk228 == 2 && p->unk114 != 0 && p->unk144 <= 0);
+    if (!steerable) {
+        s16 ang = (s16)p->unk16;
+        S.dpad_active = 0;
+        S.dpad_hold = 0;
+        S.dpad_dir = 0;
+        S.dpad_angle = ang;
+        S.stick_angle = ang;
+        S.stick = 0;
+        return;
+    }
+    if (ptr_down) {
+        s32 angle = SpecialStage_TouchToPipeAngle(px, py);
+        g_sp_pad.steer = 1;
+        g_sp_pad.steer_angle = angle;
+        S.stick = 0;
+        S.dpad_active = 0;
+        S.dpad_hold = 0;
+        S.dpad_dir = 0;
+        S.dpad_angle = angle;
+        S.stick_angle = angle;
+    } else if (in->ax != 0) {
         g_sp_pad.steer = 1;
         if (!S.stick)
-            S.stick_angle = p ? (s16)p->unk16 : 0;   /* start from Sonic's position */
+            S.stick_angle = (s16)p->unk16;   /* start from Sonic's position */
         g_sp_pad.steer_angle = sp_stick_filter(sp_stick_to_angle(in->ax));
         S.stick = 1;
         S.dpad_active = 0;

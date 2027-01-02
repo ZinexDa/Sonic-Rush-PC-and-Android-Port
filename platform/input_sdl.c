@@ -35,6 +35,15 @@ static int s_sdl_ready = 0;
 static volatile int s_in_background = 0;
 static volatile uint32_t s_touch_mask = 0;
 
+/* Direct pointer state (left mouse button or primary touch finger) in DS 256x192 coords */
+static int s_ptr_down = 0;
+static int s_ptr_pressed = 0;
+static int s_ptr_tap_pending = 0;
+static int s_ptr_ds_x = 128;
+static int s_ptr_ds_y = 96;
+static int s_ptr_is_touch = 0;
+static SDL_FingerID s_ptr_finger = 0;
+
 /* One row per launcher action, up to three physical keys per row. */
 typedef struct {
     uint32_t action;
@@ -307,8 +316,73 @@ static void reset_pad(Gamepad *pad) {
     pad->check_initial = 1;
 }
 
+static void release_pointer(void) {
+    s_ptr_down = 0;
+    s_ptr_pressed = 0;
+    s_ptr_tap_pending = 0;
+    s_ptr_is_touch = 0;
+    s_ptr_finger = 0;
+}
+
+static void pointer_map_drawable(int px, int py, int *ds_x, int *ds_y) {
+    int vx = 0, vy = 0, vw = 0, vh = 0;
+    float u, v;
+    int x, y;
+    platform_gl_get_viewport(&vx, &vy, &vw, &vh);
+    if (vw <= 0 || vh <= 0) {
+        int dw = 640, dh = 480;
+        platform_sdl_get_drawable_size(&dw, &dh);
+        vx = 0;
+        vy = 0;
+        vw = dw;
+        vh = dh;
+    }
+    if (vw <= 0 || vh <= 0) {
+        *ds_x = 128;
+        *ds_y = 96;
+        return;
+    }
+    u = (float)(px - vx) / (float)vw;
+    v = (float)(py - vy) / (float)vh;
+    x = (int)(u * 256.0f);
+    y = (int)(v * 192.0f);
+    if (x < 0) x = 0;
+    if (x > 255) x = 255;
+    if (y < 0) y = 0;
+    if (y > 191) y = 191;
+    *ds_x = x;
+    *ds_y = y;
+}
+
+static void pointer_map_mouse(int mx, int my, int *ds_x, int *ds_y) {
+    int ww = 0, wh = 0, dw = 0, dh = 0;
+    int px = mx, py = my;
+    if (s_window) {
+        SDL_GetWindowSize(s_window, &ww, &wh);
+        platform_sdl_get_drawable_size(&dw, &dh);
+        if (ww > 0 && wh > 0 && dw > 0 && dh > 0) {
+            px = (int)((float)mx * (float)dw / (float)ww);
+            py = (int)((float)my * (float)dh / (float)wh);
+        }
+    }
+    pointer_map_drawable(px, py, ds_x, ds_y);
+}
+
+int platform_input_get_pointer(int *ds_x, int *ds_y, int *just_pressed) {
+    int interactive = s_sdl_ready && !s_headless && !s_focus_lost && !platform_is_background();
+    if (ds_x) *ds_x = s_ptr_ds_x;
+    if (ds_y) *ds_y = s_ptr_ds_y;
+    if (!interactive) {
+        if (just_pressed) *just_pressed = 0;
+        return 0;
+    }
+    if (just_pressed) *just_pressed = (s_ptr_pressed || s_ptr_tap_pending) ? 1 : 0;
+    return s_ptr_down ? 1 : 0;
+}
+
 static void release_input(void) {
     platform_input_set_touch_mask(0);
+    release_pointer();
     for (int i = 0; i < 2; ++i)
         reset_pad(&s_pads[i]);
 }
@@ -377,6 +451,7 @@ int platform_sdl_init(int headless) {
     s_focus_lost = 0;
     __atomic_store_n(&s_in_background, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&s_touch_mask, 0, __ATOMIC_RELAXED);
+    release_pointer();
 
 #ifndef __ANDROID__
     SDL_SetMainReady();
@@ -523,6 +598,8 @@ void platform_sdl_pump(void) {
     int changed = 0;
     if (!s_sdl_ready)
         return;
+    s_ptr_pressed = 0;
+    s_ptr_tap_pending = 0;
     while (SDL_PollEvent(&ev)) {
         switch (ev.type) {
         case SDL_QUIT:
@@ -572,6 +649,65 @@ void platform_sdl_pump(void) {
                 s_quit = 1;
             break;
 #endif
+        case SDL_FINGERDOWN: {
+            if (!s_ptr_is_touch || !s_ptr_down) {
+                int dw = 0, dh = 0;
+                platform_sdl_get_drawable_size(&dw, &dh);
+                s_ptr_is_touch = 1;
+                s_ptr_finger = ev.tfinger.fingerId;
+                s_ptr_down = 1;
+                s_ptr_pressed = 1;
+                s_ptr_tap_pending = 0;
+                pointer_map_drawable((int)(ev.tfinger.x * (float)dw + 0.5f),
+                                     (int)(ev.tfinger.y * (float)dh + 0.5f),
+                                     &s_ptr_ds_x, &s_ptr_ds_y);
+            }
+            break;
+        }
+        case SDL_FINGERMOTION: {
+            if (s_ptr_is_touch && s_ptr_down && ev.tfinger.fingerId == s_ptr_finger) {
+                int dw = 0, dh = 0;
+                platform_sdl_get_drawable_size(&dw, &dh);
+                pointer_map_drawable((int)(ev.tfinger.x * (float)dw + 0.5f),
+                                     (int)(ev.tfinger.y * (float)dh + 0.5f),
+                                     &s_ptr_ds_x, &s_ptr_ds_y);
+            }
+            break;
+        }
+        case SDL_FINGERUP:
+            if (s_ptr_is_touch && ev.tfinger.fingerId == s_ptr_finger) {
+                if (s_ptr_pressed)
+                    s_ptr_tap_pending = 1;
+                s_ptr_down = 0;
+                s_ptr_is_touch = 0;
+                s_ptr_finger = 0;
+            }
+            break;
+        case SDL_MOUSEBUTTONDOWN:
+            if (ev.button.which == SDL_TOUCH_MOUSEID || s_ptr_is_touch)
+                break;
+            if (ev.button.button == SDL_BUTTON_LEFT) {
+                s_ptr_down = 1;
+                s_ptr_pressed = 1;
+                s_ptr_tap_pending = 0;
+                pointer_map_mouse(ev.button.x, ev.button.y, &s_ptr_ds_x, &s_ptr_ds_y);
+            }
+            break;
+        case SDL_MOUSEMOTION:
+            if (ev.motion.which == SDL_TOUCH_MOUSEID || s_ptr_is_touch)
+                break;
+            if (s_ptr_down)
+                pointer_map_mouse(ev.motion.x, ev.motion.y, &s_ptr_ds_x, &s_ptr_ds_y);
+            break;
+        case SDL_MOUSEBUTTONUP:
+            if (ev.button.which == SDL_TOUCH_MOUSEID || s_ptr_is_touch)
+                break;
+            if (ev.button.button == SDL_BUTTON_LEFT && s_ptr_down) {
+                if (s_ptr_pressed)
+                    s_ptr_tap_pending = 1;
+                s_ptr_down = 0;
+            }
+            break;
         case SDL_JOYDEVICEADDED:
         case SDL_JOYDEVICEREMOVED:
         case SDL_CONTROLLERDEVICEADDED:

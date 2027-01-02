@@ -21,7 +21,7 @@ import java.io.IOException
 /**
  * Main SDL2 Activity for Sonic Rush Android port (Kotlin subclass of upstream SDLActivity).
  * Loads libSDL2.so + libsonicrush.so, passes --data / --save paths, manages immersive fullscreen,
- * hardware gamepad auto-detection, and TouchOverlayView.
+ * and TouchOverlayView.
  */
 class SonicRushActivity : SDLActivity() {
 
@@ -29,19 +29,6 @@ class SonicRushActivity : SDLActivity() {
     private var saveLock: Closeable? = null
     private var userTouchEnabled = true
     private var wantsFastDisplay = false
-
-    // Android's device list can contain TV remotes or sensors which aren't usable
-    // controllers. SDL may also process a USB/Bluetooth removal after the system
-    // callback or open HID devices without a Java event. Read its atomic count.
-    private val syncOverlay = object : Runnable {
-        override fun run() {
-            val view = overlay ?: return
-            val visible = userTouchEnabled && nativeHasGamepad() == 0
-            view.controlsVisible = visible
-            runCatching { nativeSetTouchVisible(if (visible) 1 else 0) }
-            if (userTouchEnabled) view.postDelayed(this, 400)
-        }
-    }
 
     override fun getLibraries(): Array<String> = arrayOf("SDL2", "sonicrush")
 
@@ -141,12 +128,13 @@ class SonicRushActivity : SDLActivity() {
 
     override fun onResume() {
         super.onResume()
-        overlay?.removeCallbacks(syncOverlay)
-        syncOverlay.run()
+        overlay?.let { view ->
+            view.controlsVisible = userTouchEnabled
+            runCatching { nativeSetTouchVisible(if (userTouchEnabled) 1 else 0) }
+        }
     }
 
     override fun onDestroy() {
-        overlay?.removeCallbacks(syncOverlay)
         try {
             super.onDestroy()
         } finally {
@@ -178,7 +166,6 @@ class SonicRushActivity : SDLActivity() {
     }
 
     override fun onPause() {
-        overlay?.removeCallbacks(syncOverlay)
         overlay?.releaseTouches()
         super.onPause()
     }

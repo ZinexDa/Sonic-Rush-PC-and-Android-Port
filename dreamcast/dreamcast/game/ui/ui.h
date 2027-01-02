@@ -117,6 +117,9 @@ int ui_titlecard_active(void);
  * DS sets gBossStatus.flags |= 1 there, so the boss (and the arena camera of BossF) starts at "GO!",
  * under the white flash, not when the title card task ends ~62 frames later */
 int ui_titlecard_started(void);
+/* Sync the active StageTitleCard's player pointer and saved spawn position after
+ * boss_stage_restart() recreates g_player, re-locking input if StartStage hasn't run. */
+void ui_titlecard_sync_player(DcPlayer *p);
 /* StageTitleCardPlayer_Draw: 1 while the title card's close-up of the player model replaces
  * the normal player draw; speed = per-slot animation speed (fx32), eye/at = LookAt (fx32 DS
  * units, y up), x/y = model translation (20.12), zoom = off-axis frustum phase */

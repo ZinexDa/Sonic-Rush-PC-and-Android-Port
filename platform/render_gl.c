@@ -1482,39 +1482,57 @@ uint16_t pal8_rowmask(const uint8_t *texels, uint32_t n) {
 }
 
 static int row_idle(int r) {
-    return s_rows[r].kind == ROW_PAL4 && s_rows[r].refs == 0 && s_rows[r].used_lazy &&
-           (s_frame - s_rows[r].last) >= 3;
+    return s_rows[r].kind == ROW_PAL4 && s_rows[r].refs == 0 &&
+           (!s_rows[r].used_lazy || (s_frame - s_rows[r].last) >= 3);
+}
+
+static void row_release(int r) {
+    s_rows[r].kind = ROW_FREE;
+    s_rows[r].refs = 0;
+    s_rows[r].mask = 0;
+    s_rows[r].used_lazy = 0;
+    s_rows[r].gen++;
+}
+
+/* pass 0: free rows and idle PAL4 rows (>= 3 frames unused);
+ * pass 1: also any unreferenced PAL4 row (lazy UI takes another row on its next draw) */
+static int pal8_row_ok(int r, int pass) {
+    if (s_rows[r].kind == ROW_FREE)
+        return 1;
+    if (pass == 0)
+        return row_idle(r);
+    return s_rows[r].kind == ROW_PAL4 && s_rows[r].refs == 0;
 }
 
 int pal8_alloc(const uint16_t *pal, uint16_t rowmask) {
-    int bank, r;
-    for (bank = 0; bank < 4; bank++) {
-        int ok = 1;
-        for (r = 0; r < 16; r++) {
-            /* Like pal_rows_free(), count expired UI cache entries as free.
-             * Otherwise an earlier menu can block Water Palace's underwater BG. */
-            int row = bank * 16 + r;
-            if ((rowmask & (1u << r)) && s_rows[row].kind != ROW_FREE && !row_idle(row)) {
-                ok = 0;
-                break;
-            }
-        }
-        if (ok) {
+    int pass, bank, r;
+    for (pass = 0; pass < 2; pass++) {
+        for (bank = 0; bank < 4; bank++) {
+            int ok = 1;
             for (r = 0; r < 16; r++) {
-                if (rowmask & (1u << r)) {
-                    int row = bank * 16 + r;
-                    if (s_rows[row].kind == ROW_PAL4) {
-                        s_rows[row].gen++;
-                        s_rows[row].used_lazy = 0;
-                        s_rows[row].mask = 0;
-                    }
-                    s_rows[row].kind = ROW_PAL8;
-                    s_rows[row].refs = 1;
-                    memcpy(s_rows[row].col, pal + r * 16, 32);
-                    write_pal_row(row, pal + r * 16);
+                /* Count expired (and on pass 1, any unreferenced) PAL4 rows as available.
+                 * Otherwise menus/transitions block full-bank BGs like z61/z62 (0xFFFF)
+                 * or Water Palace's underwater BG. */
+                int row = bank * 16 + r;
+                if ((rowmask & (1u << r)) && !pal8_row_ok(row, pass)) {
+                    ok = 0;
+                    break;
                 }
             }
-            return bank;
+            if (ok) {
+                for (r = 0; r < 16; r++) {
+                    if (rowmask & (1u << r)) {
+                        int row = bank * 16 + r;
+                        if (s_rows[row].kind != ROW_FREE)
+                            row_release(row);
+                        s_rows[row].kind = ROW_PAL8;
+                        s_rows[row].refs = 1;
+                        memcpy(s_rows[row].col, pal + r * 16, 32);
+                        write_pal_row(row, pal + r * 16);
+                    }
+                }
+                return bank;
+            }
         }
     }
     return -1;
@@ -1525,10 +1543,8 @@ void pal8_free(int bank, uint16_t rowmask) {
     if (bank < 0 || bank >= 4)
         return;
     for (r = 0; r < 16; r++) {
-        if ((rowmask & (1u << r)) && s_rows[bank * 16 + r].kind == ROW_PAL8) {
-            s_rows[bank * 16 + r].kind = ROW_FREE;
-            s_rows[bank * 16 + r].refs = 0;
-        }
+        if ((rowmask & (1u << r)) && s_rows[bank * 16 + r].kind == ROW_PAL8)
+            row_release(bank * 16 + r);
     }
 }
 
@@ -1575,12 +1591,36 @@ static int row_find(const uint16_t col[16], uint16_t mask) {
             }
         }
     }
+    /* Fallback: evict the least-recently-used unreferenced PAL4 row from an earlier frame
+     * to avoid transient PAL4 starvation after a full-bank PAL8 allocation. */
+    if (free_r < 0) {
+        uint32_t best_age = 0;
+        for (r = PAL_ROWS - 1; r >= 0; r--) {
+            if (s_rows[r].kind == ROW_PAL4 && s_rows[r].refs == 0) {
+                uint32_t age = s_frame - s_rows[r].last;
+                if (age >= 1 && (free_r < 0 || age > best_age)) {
+                    free_r = r;
+                    best_age = age;
+                }
+            }
+        }
+    }
+    /* Last resort: evict any unreferenced PAL4 row (different palette; step 1 checked row_fits). */
+    if (free_r < 0) {
+        for (r = PAL_ROWS - 1; r >= 0; r--) {
+            if (s_rows[r].kind == ROW_PAL4 && s_rows[r].refs == 0) {
+                free_r = r;
+                break;
+            }
+        }
+    }
     if (free_r < 0)
         return -1;
     r = free_r;
     s_rows[r].kind = ROW_PAL4;
     s_rows[r].refs = 0;
     s_rows[r].used_lazy = 0;
+    s_rows[r].last = s_frame;
     s_rows[r].gen++;
     s_rows[r].mask = mask;
     memcpy(s_rows[r].col, col, 32);
@@ -1945,3 +1985,15 @@ void frameprof_work_end(void) {}
 void frameprof_frame(void) {}
 void frameprof_add(int section, uint32_t us) { (void)section; (void)us; }
 void frameprof_flush(void) {}
+
+/* Returns the active viewport in top-left drawable pixel coordinates (SDL convention),
+ * converted from OpenGL's bottom-left origin via s_win_h - (s_vp_y + s_vp_h).
+ * In single-screen mode (including Special Stage), this is the viewport computed by
+ * pvr_scene_begin(). In dual-screen mode, apply_screen() overwrites s_vp_* per draw
+ * call, so this reflects the viewport of whichever screen slot drew last. */
+void platform_gl_get_viewport(int *x, int *y, int *w, int *h) {
+    if (x) *x = s_vp_x;
+    if (y) *y = s_win_h - (s_vp_y + s_vp_h);
+    if (w) *w = s_vp_w;
+    if (h) *h = s_vp_h;
+}

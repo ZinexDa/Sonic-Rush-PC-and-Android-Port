@@ -278,3 +278,106 @@ fn transfer_fixture() {
         validate(&bytes).unwrap()
     );
 }
+
+#[test]
+fn imports_and_normalizes_ds_sav_and_desmume_dsv_formats() {
+    let (root, mut app) = isolated("save-ds-import");
+    let current = root.0.join(CURRENT);
+    let base = image(4);
+
+    // 8 KiB (8,192-byte) DS EEPROM .sav padded with 0xFF and 0x00.
+    for (name, fill) in [("eeprom_ff.sav", 0xffu8), ("eeprom_00.sav", 0x00u8)] {
+        let mut padded = base.clone();
+        padded.resize(8192, fill);
+        let src = root.0.join(name);
+        fs::write(&src, &padded).unwrap();
+        app.prepare_import(&src).unwrap();
+        app.import_save(true).unwrap();
+        let saved = fs::read(&current).unwrap();
+        assert_eq!(saved.len(), IMAGE_SIZE);
+        assert_eq!(saved, base);
+    }
+
+    // 8,314-byte DeSmuME .dsv (8,192-byte EEPROM + 122-byte DeSmuME snip footer).
+    let mut dsv = image(5);
+    dsv.resize(8192, 0xff);
+    let mut footer = DESMUME_FOOTER.to_vec();
+    footer.resize(122, 0);
+    dsv.extend_from_slice(&footer);
+    assert_eq!(dsv.len(), 8314);
+    let dsv_path = root.0.join("desmume.dsv");
+    fs::write(&dsv_path, &dsv).unwrap();
+    app.prepare_import(&dsv_path).unwrap();
+    app.import_save(true).unwrap();
+    let saved = fs::read(&current).unwrap();
+    assert_eq!(saved.len(), IMAGE_SIZE);
+    assert_eq!(saved, image(5));
+
+    // 64 KiB (65,536-byte) padded DS .sav.
+    let mut flash = image(6);
+    flash.resize(65536, 0xff);
+    let flash_path = root.0.join("flash64k.sav");
+    fs::write(&flash_path, &flash).unwrap();
+    app.prepare_import(&flash_path).unwrap();
+    app.import_save(true).unwrap();
+    let saved = fs::read(&current).unwrap();
+    assert_eq!(saved.len(), IMAGE_SIZE);
+    assert_eq!(saved, image(6));
+
+    // 524,288-byte padded save + DeSmuME footer (exact ceiling region).
+    let mut big_dsv = image(7);
+    big_dsv.resize(524_288, 0xff);
+    big_dsv.extend_from_slice(&footer);
+    assert!(big_dsv.len() <= MAX_IMPORT_SIZE);
+    let big_dsv_path = root.0.join("big.dsv");
+    fs::write(&big_dsv_path, &big_dsv).unwrap();
+    app.prepare_import(&big_dsv_path).unwrap();
+    app.import_save(true).unwrap();
+    assert_eq!(fs::read(&current).unwrap(), image(7));
+
+    // Reject garbage trailing bytes, garbage before footer, overlong footer,
+    // corrupted CRC inside the core image, oversized files, and truncated files.
+    let mut garbage_tail = image(8);
+    garbage_tail.resize(8192, 0xff);
+    garbage_tail[8100] = 0x42;
+
+    let mut garbage_before_footer = image(8);
+    garbage_before_footer.resize(8192, 0xff);
+    garbage_before_footer[8050] = 0x13;
+    garbage_before_footer.extend_from_slice(&footer);
+
+    let mut overlong_footer = image(8);
+    overlong_footer.resize(8192, 0xff);
+    overlong_footer.extend_from_slice(DESMUME_FOOTER);
+    overlong_footer.resize(8192 + MAX_FOOTER_SIZE + 1, 0);
+
+    let mut bad_crc = image(8);
+    let latest = SIGNATURE.len() + 3 * 2 * STRIDE;
+    bad_crc[latest + 20] ^= 1;
+    bad_crc[latest + STRIDE + 20] ^= 1;
+    bad_crc.resize(8192, 0xff);
+
+    let mut oversized = image(8);
+    oversized.resize(MAX_IMPORT_SIZE + 1, 0xff);
+
+    let truncated = image(8)[..IMAGE_SIZE - 1].to_vec();
+
+    for (name, invalid) in [
+        ("garbage_tail.sav", garbage_tail),
+        ("garbage_before_footer.dsv", garbage_before_footer),
+        ("overlong_footer.dsv", overlong_footer),
+        ("bad_crc.sav", bad_crc),
+        ("oversized.sav", oversized),
+        ("truncated.sav", truncated),
+    ] {
+        let src = root.0.join(name);
+        fs::write(&src, &invalid).unwrap();
+        assert!(app.prepare_import(&src).is_err(), "{name} should be rejected");
+    }
+    // Current save remains unchanged after all rejected imports.
+    assert_eq!(fs::read(&current).unwrap(), image(7));
+    // Strict validate() still rejects padded internal images.
+    let mut padded_internal = image(7);
+    padded_internal.resize(8192, 0xff);
+    assert!(validate(&padded_internal).is_err());
+}
