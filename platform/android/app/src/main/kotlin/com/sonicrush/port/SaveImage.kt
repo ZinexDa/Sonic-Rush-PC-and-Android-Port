@@ -17,7 +17,7 @@ internal object SaveImage {
     private const val MAX_IMPORT_SIZE = 524_288 + 512
     private const val MAX_FOOTER_SIZE = 512
     private val desmumeFooter =
-        "|<--Snip above here to create a raw sav by excluding this DeSmuME savedata footer:|"
+        "|<--Snip above here to create a raw sav by excluding this DeSmuME savedata footer:"
             .toByteArray(Charsets.US_ASCII)
     private const val SIZE_ERROR =
         "Choose a valid Sonic Rush .sav or .dsv save file (PC, Android, or Nintendo DS)."
@@ -66,7 +66,11 @@ internal object SaveImage {
         if (bytes.size == start) return true
         val footerAt = indexOf(bytes, desmumeFooter, start)
         if (footerAt >= 0) {
-            return bytes.size - footerAt <= MAX_FOOTER_SIZE && isPadding(bytes, start, footerAt)
+            val end = footerAt + desmumeFooter.size
+            val term = if (end < bytes.size) bytes[end].toInt() and 0xff else -1
+            return (term == 0x00 || term == '|'.code) &&
+                bytes.size - footerAt <= MAX_FOOTER_SIZE &&
+                isPadding(bytes, start, footerAt)
         }
         return isPadding(bytes, start, bytes.size)
     }

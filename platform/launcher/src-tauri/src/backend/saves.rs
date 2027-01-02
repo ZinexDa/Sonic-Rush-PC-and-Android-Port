@@ -18,7 +18,7 @@ const IMAGE_SIZE: usize = SIGNATURE.len() + 10 * STRIDE;
 const MAX_IMPORT_SIZE: usize = 524_288 + 512;
 const MAX_FOOTER_SIZE: usize = 512;
 const DESMUME_FOOTER: &[u8] =
-    b"|<--Snip above here to create a raw sav by excluding this DeSmuME savedata footer:|";
+    b"|<--Snip above here to create a raw sav by excluding this DeSmuME savedata footer:";
 const FORMAT_ERROR: &str =
     "Choose a valid Sonic Rush .sav or .dsv save file (PC, Android, or Nintendo DS).";
 
@@ -129,7 +129,10 @@ fn has_valid_trailer(trailer: &[u8]) -> bool {
         .windows(DESMUME_FOOTER.len())
         .position(|w| w == DESMUME_FOOTER)
     {
-        return trailer.len() - pos <= MAX_FOOTER_SIZE && is_padding(&trailer[..pos]);
+        let end = pos + DESMUME_FOOTER.len();
+        return matches!(trailer.get(end), Some(0x00 | b'|'))
+            && trailer.len() - pos <= MAX_FOOTER_SIZE
+            && is_padding(&trailer[..pos]);
     }
     is_padding(trailer)
 }

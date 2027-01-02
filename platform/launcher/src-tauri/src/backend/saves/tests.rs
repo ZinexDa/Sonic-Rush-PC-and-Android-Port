@@ -298,11 +298,13 @@ fn imports_and_normalizes_ds_sav_and_desmume_dsv_formats() {
         assert_eq!(saved, base);
     }
 
-    // 8,314-byte DeSmuME .dsv (8,192-byte EEPROM + 122-byte DeSmuME snip footer).
+    // 8,314-byte real DeSmuME .dsv (8,192-byte EEPROM + 122-byte NUL-terminated footer).
     let mut dsv = image(5);
     dsv.resize(8192, 0xff);
     let mut footer = DESMUME_FOOTER.to_vec();
-    footer.resize(122, 0);
+    footer.push(0x00);
+    footer.resize(122 - 16, 0);
+    footer.extend_from_slice(b"|-DESMUME SAVE-|");
     dsv.extend_from_slice(&footer);
     assert_eq!(dsv.len(), 8314);
     let dsv_path = root.0.join("desmume.dsv");
@@ -312,6 +314,19 @@ fn imports_and_normalizes_ds_sav_and_desmume_dsv_formats() {
     let saved = fs::read(&current).unwrap();
     assert_eq!(saved.len(), IMAGE_SIZE);
     assert_eq!(saved, image(5));
+
+    // Also accept pipe-terminated footer variants.
+    let mut dsv_pipe = image(5);
+    dsv_pipe.resize(8192, 0xff);
+    let mut pipe_footer = DESMUME_FOOTER.to_vec();
+    pipe_footer.push(b'|');
+    pipe_footer.resize(122, 0);
+    dsv_pipe.extend_from_slice(&pipe_footer);
+    let dsv_pipe_path = root.0.join("desmume_pipe.dsv");
+    fs::write(&dsv_pipe_path, &dsv_pipe).unwrap();
+    app.prepare_import(&dsv_pipe_path).unwrap();
+    app.import_save(true).unwrap();
+    assert_eq!(fs::read(&current).unwrap(), image(5));
 
     // 64 KiB (65,536-byte) padded DS .sav.
     let mut flash = image(6);
@@ -349,6 +364,7 @@ fn imports_and_normalizes_ds_sav_and_desmume_dsv_formats() {
     let mut overlong_footer = image(8);
     overlong_footer.resize(8192, 0xff);
     overlong_footer.extend_from_slice(DESMUME_FOOTER);
+    overlong_footer.push(0x00);
     overlong_footer.resize(8192 + MAX_FOOTER_SIZE + 1, 0);
 
     let mut bad_crc = image(8);
