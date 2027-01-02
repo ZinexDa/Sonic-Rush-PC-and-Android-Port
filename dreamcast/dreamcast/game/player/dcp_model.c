@@ -6,6 +6,7 @@
  */
 #include "dcp_model.h"
 #include "dcp_mod.h"
+#include "../engine/pak.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -145,20 +146,35 @@ static const s8 k_super_joint_map[24] = {
 
 static int super_model_ensure(DcpModel *m) {
     static const char *super_file[2] = {"mod__e_son__e_son.dcm", "mod__e_blz__e_blz.dcm"};
+    char path[128];
     dcm_local_t loc[DCM_MAX_JOINTS];
+    void *pb = NULL;
+    u32 pn = 0;
     size_t n = 0;
+    int pk;
     if (m->super_ok)
         return 1;
     if (m->super_tried || !m->res[0].hdr)
         return 0;
     m->super_tried = 1;
-    m->super_data = slurp("/cd/models", super_file[m->chara ? 1 : 0], &n);
+    snprintf(path, sizeof(path), "/cd/models/%s", super_file[m->chara ? 1 : 0]);
+    pk = pak_load(path, &pb, &pn);
+    if (pk == PAK_FOUND) {
+        m->super_data = pb;
+        n = (size_t)pn;
+    } else if (pk == PAK_NONE) {
+        m->super_data = slurp("/cd/models", super_file[m->chara ? 1 : 0], &n);
+    }
     if (!m->super_data || dcm_model_load(&m->super_res, m->super_data, n, m->upload) != 0) {
+        fprintf(stderr, "super model: failed to load %s (pak=%d, size=%lu)\n",
+                path, pk, (unsigned long)n);
         free(m->super_data);
         m->super_data = NULL;
         memset(&m->super_res, 0, sizeof(m->super_res));
         return 0;
     }
+    fprintf(stderr, "super model: loaded %s (%lu bytes, %d joints)\n",
+            path, (unsigned long)n, (int)m->super_res.hdr->num_joints);
     dcm_bind_locals(&m->res[0], loc);
     dcm_world(&m->res[0], loc, m->super_src_rest);
     dcm_bind_locals(&m->super_res, loc);
