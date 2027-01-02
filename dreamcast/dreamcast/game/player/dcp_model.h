@@ -61,6 +61,18 @@ typedef struct DcpModel {
     dcm_mtx_t pal[DCM_MAX_PALETTE];
     u8 visbits[DCM_MAX_JOINTS];
     u8 no_pose;                 /* host simulations: animation timing and flags only, no joint pose (not drawn) */
+
+    /* Extra Zone Super Sonic / Burning Blaze model (models/mod__e_son__e_son.dcm, mod__e_blz__e_blz.dcm) */
+    int upload;
+    int super_ok;
+    int super_tried;
+    int super_posed;
+    dcm_model_t super_res;
+    void *super_data;
+    dcm_mtx_t super_src_rest[DCM_MAX_JOINTS];
+    dcm_mtx_t super_dst_rest[DCM_MAX_JOINTS];
+    dcm_mtx_t super_pal[DCM_MAX_PALETTE];
+    u8 super_vis[DCM_MAX_JOINTS];
 } DcpModel;
 
 extern DcpModel g_dcp_model;

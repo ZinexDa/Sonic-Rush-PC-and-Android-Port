@@ -58,6 +58,9 @@ void dcp_model_free(DcpModel *m) {
             dcm_model_free(&m->res[i]);
         free(m->res_data[i]);
     }
+    if (m->super_res.hdr)
+        dcm_model_free(&m->super_res);
+    free(m->super_data);
     free(m->jnt_data);
     free(m->vis_data);
     memset(m, 0, sizeof(*m));
@@ -124,8 +127,108 @@ int dcp_model_load(DcpModel *m, int chara, const char *dir, int upload) {
     m->speed = 0x1000;
     m->blend_speed = 0x200; /* Player_InitState: w->unk124->unk12C = 0x200 */
     m->slot_speed = 0x1000; /* Model_Init: unk118[i] = 0x1000 */
+    m->upload = upload;
     m->ok = 1;
     return 0;
+}
+
+/* Joint mapping from Extra Zone Super/Burning models (24 joints, identity rest)
+ * onto the stage player skeleton (36 joints, matching world rest pose). */
+static const s8 k_super_joint_map[24] = {
+    /*  0..3  */  0, -1, -1, -1,
+    /*  4..8  */  9, 10, 11, 12, 13,
+    /*  9..12 */ 16, 17, 20, 21,
+    /* 13..17 */ 23, 24, 25, 26, 27,
+    /* 18..20 */ 28, 29, 30,
+    /* 21..23 */ -1, -1, -1
+};
+
+static int super_model_ensure(DcpModel *m) {
+    static const char *super_file[2] = {"mod__e_son__e_son.dcm", "mod__e_blz__e_blz.dcm"};
+    dcm_local_t loc[DCM_MAX_JOINTS];
+    size_t n = 0;
+    if (m->super_ok)
+        return 1;
+    if (m->super_tried || !m->res[0].hdr)
+        return 0;
+    m->super_tried = 1;
+    m->super_data = slurp("/cd/models", super_file[m->chara ? 1 : 0], &n);
+    if (!m->super_data || dcm_model_load(&m->super_res, m->super_data, n, m->upload) != 0) {
+        free(m->super_data);
+        m->super_data = NULL;
+        memset(&m->super_res, 0, sizeof(m->super_res));
+        return 0;
+    }
+    dcm_bind_locals(&m->res[0], loc);
+    dcm_world(&m->res[0], loc, m->super_src_rest);
+    dcm_bind_locals(&m->super_res, loc);
+    dcm_world(&m->super_res, loc, m->super_dst_rest);
+    memset(m->super_vis, 1, m->super_res.hdr->num_joints);
+    m->super_ok = 1;
+    return 1;
+}
+
+static void pose_super_retarget(DcpModel *m) {
+    const dcm_model_t *src = &m->res[0];
+    const dcm_model_t *dst = &m->super_res;
+    dcm_mtx_t src_world[DCM_MAX_JOINTS];
+    dcm_mtx_t dst_world[DCM_MAX_JOINTS];
+    int i;
+    if (!m->super_ok || !src->hdr || !dst->hdr)
+        return;
+    if (dst->hdr->num_joints == src->hdr->num_joints) {
+        dcm_pose(dst, m->loc, m->super_pal);
+        memset(m->super_vis, 1, dst->hdr->num_joints);
+        m->super_posed = 1;
+        return;
+    }
+    dcm_world(src, m->loc, src_world);
+    for (i = 0; i < dst->hdr->num_joints; i++) {
+        int ej = dst->order[i];
+        int pj = dst->joints[ej].parent;
+        int sj = (ej < 24) ? k_super_joint_map[ej] : -1;
+        dcm_mtx_t *dw = &dst_world[ej];
+        if (sj >= 0 && sj < src->hdr->num_joints) {
+            /* Row-vector matrices: R_dst = R_src_rest^T * R_src_anim */
+            const dcm_mtx_t *rr = &m->super_src_rest[sj];
+            const dcm_mtx_t *ra = &src_world[sj];
+            int r, c;
+            for (r = 0; r < 3; r++)
+                for (c = 0; c < 3; c++)
+                    dw->m[r][c] = rr->m[0][r] * ra->m[0][c] +
+                                  rr->m[1][r] * ra->m[1][c] +
+                                  rr->m[2][r] * ra->m[2][c];
+        } else if (pj >= 0) {
+            int r, c;
+            for (r = 0; r < 3; r++)
+                for (c = 0; c < 3; c++)
+                    dw->m[r][c] = dst_world[pj].m[r][c];
+        } else {
+            dcm_mtx_identity(dw);
+        }
+        if (pj < 0) {
+            dw->m[3][0] = src_world[0].m[3][0];
+            dw->m[3][1] = src_world[0].m[3][1];
+            dw->m[3][2] = src_world[0].m[3][2];
+        } else {
+            const dcm_mtx_t *pr = &dst_world[pj];
+            float bx = m->super_dst_rest[ej].m[3][0] - m->super_dst_rest[pj].m[3][0];
+            float by = m->super_dst_rest[ej].m[3][1] - m->super_dst_rest[pj].m[3][1];
+            float bz = m->super_dst_rest[ej].m[3][2] - m->super_dst_rest[pj].m[3][2];
+            dw->m[3][0] = pr->m[3][0] + bx * pr->m[0][0] + by * pr->m[1][0] + bz * pr->m[2][0];
+            dw->m[3][1] = pr->m[3][1] + bx * pr->m[0][1] + by * pr->m[1][1] + bz * pr->m[2][1];
+            dw->m[3][2] = pr->m[3][2] + bx * pr->m[0][2] + by * pr->m[1][2] + bz * pr->m[2][2];
+        }
+    }
+    for (i = 0; i < dst->hdr->num_palette; i++) {
+        const dcm_palette_t *pe = &dst->palette[i];
+        if (pe->kind == DCM_PAL_JOINT && pe->joint < dst->hdr->num_joints)
+            m->super_pal[i] = dst_world[pe->joint];
+        else
+            dcm_mtx_identity(&m->super_pal[i]);
+    }
+    memset(m->super_vis, 1, dst->hdr->num_joints);
+    m->super_posed = 1;
 }
 
 /* --------------------------------------------------- Player_SetAnimation */
@@ -375,6 +478,9 @@ void dcp_model_step(DcpModel *m, DcPlayer *p, int paused) {
         dca_visibility(&m->vis, m->vis_anim, (float)(m->vis_frame >> 12), mdl, m->visbits);
     else
         memset(m->visbits, 1, mdl->hdr->num_joints);
+    m->super_posed = 0;
+    if (m->cur_res == 0 && dcp_mod_is_super(p) && super_model_ensure(m))
+        pose_super_retarget(m);
     m->posed = 1;
 }
 
@@ -622,10 +728,21 @@ int dcp_model_draw(const DcpModel *m, const DcPlayer *p, int list, const dcm_mtx
                    const dcm_lights_t *lights) {
     dcm_draw_opts_t o;
     const dcm_model_t *r;
-    int sh[3], n;
+    const dcm_mtx_t *pal;
+    const u8 *vis;
+    int sh[3], n, use_super;
     if (!m->ok || !m->posed || (p->disp_flags & 0x20))
         return 0;
-    r = &m->res[m->cur_res];
+    use_super = dcp_mod_is_super(p) && m->cur_res == 0 && m->super_ok && m->super_posed && m->super_res.hdr;
+    if (use_super) {
+        r = &m->super_res;
+        pal = m->super_pal;
+        vis = m->super_vis;
+    } else {
+        r = &m->res[m->cur_res];
+        pal = m->pal;
+        vis = m->visbits;
+    }
     if (!r->hdr)
         return 0;
     o.list = list;
@@ -635,9 +752,19 @@ int dcp_model_draw(const DcpModel *m, const DcPlayer *p, int list, const dcm_mtx
     o.pt_list = 1;
 #endif
     o.alpha_scale = 255;
-    dcp_model_palette_shift(p, sh);
+    if (use_super && !(p->pf & 0x1000000)) {
+        /* Real Super Sonic / Burning Blaze textures already have gold/flame colors:
+         * apply only a gentle pulsing aura so eyes, gloves, and shoes stay crisp. */
+        u32 v = W.frame;
+        int pulse = (v & 0x20) ? (int)(v & 0x1f) : (int)(0x1f - (v & 0x1f));
+        sh[0] = (pulse >> 3) + 2;
+        sh[1] = (pulse >> 3) + (p->chara == 1 ? 0 : 1);
+        sh[2] = -(pulse >> 4);
+    } else {
+        dcp_model_palette_shift(p, sh);
+    }
     dcm_set_color_shift(sh[0], sh[1], sh[2]);
-    n = dcm_draw(r, m->pal, mdl, cam, m->visbits, lights, &o);
+    n = dcm_draw(r, pal, mdl, cam, vis, lights, &o);
     dcm_set_color_shift(0, 0, 0);
     return n;
 }
