@@ -356,16 +356,24 @@ void SpecialStageCamera_Apply(void) {
     G3i_LookAt_(&e->pos, &e->up, &e->target, &g_sp_view);
 }
 
-/* the same camera as a dcm_camera_t (row vectors; 640x480 viewport = the DS 256x192 x2.5) */
+/* the same camera as a dcm_camera_t (row vectors; 640x480 viewport = the DS 256x192 x2.5,
+ * extended horizontally in widescreen while keeping the central 4:3 framing identical) */
 void sp_camera_dcm(dcm_camera_t *c) {
-    float cot, n, f, aspect;
+    float cot, n, f, aspect, vx = 0.0f, vw = 640.0f;
     int r, k;
+#ifdef SRDC_PLATFORM_PREFIX_H
+    extern float g_view_x, g_view_w;
+    if (g_view_w > 640.0f) {
+        vx = g_view_x;
+        vw = g_view_w;
+    }
+#endif
     memset(c, 0, sizeof(*c));
     for (r = 0; r < 4; r++)
         for (k = 0; k < 3; k++)
             c->view.m[r][k] = g_sp_view.m[r * 3 + k] / 4096.0f;
     cot = (float)g_sp_proj[1] / (float)(g_sp_proj[0] ? g_sp_proj[0] : 1);
-    aspect = g_sp_proj[2] / 4096.0f;
+    aspect = (g_sp_proj[2] / 4096.0f) * (vw / 640.0f);
     n = g_sp_proj[3] / 4096.0f;
     f = g_sp_proj[4] / 4096.0f;
     c->proj[0][0] = cot / aspect;
@@ -373,9 +381,9 @@ void sp_camera_dcm(dcm_camera_t *c) {
     c->proj[2][2] = (f + n) / (n - f);
     c->proj[2][3] = -1.0f;
     c->proj[3][2] = 2 * f * n / (n - f);
-    c->vp_x = 0;
+    c->vp_x = vx;
     c->vp_y = 0;
-    c->vp_w = 640.0f;
+    c->vp_w = vw;
     c->vp_h = 480.0f;
     c->near_w = n * 0.5f;
 }

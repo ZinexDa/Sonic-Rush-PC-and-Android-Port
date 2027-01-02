@@ -206,21 +206,45 @@ void sp_draw_bg(int res, int engine, int layer, s16 sx, s16 sy, int alpha16) {
 }
 
 /* ------------------------------------------------------------ layout */
+static void sp_view_bounds(float *xl, float *xr) {
+#ifdef SRDC_PLATFORM_PREFIX_H
+    extern float g_view_x, g_view_w;
+    if (g_view_w > 640.0f) {
+        *xl = g_view_x;
+        *xr = g_view_x + g_view_w;
+        return;
+    }
+#endif
+    *xl = 0.0f;
+    *xr = 640.0f;
+}
+
 typedef struct {
     float ox, oy, k;   /* DC = (ox, oy) + DS * k  (sprite scale k) */
 } SpXf;
 
 static SpXf group_xf(int grp, float *kx) {
     SpXf t;
+    float xl, xr, hud_l = 0.0f, hud_r = 640.0f;
+    sp_view_bounds(&xl, &xr);
+#ifdef SRDC_PLATFORM_PREFIX_H
+    {
+        extern int srpc_hud_position;
+        if (srpc_hud_position) {
+            hud_l = xl;
+            hud_r = xr;
+        }
+    }
+#endif
     *kx = 0;
     switch (grp) {
-    case GRP_RINGS:   /* DS (20, 98) -> DC (16, 8), x1.5 */
-        t.ox = 16 - 20 * 1.5f;
+    case GRP_RINGS:   /* DS (20, 98) -> DC (hud_l + 16, 8), x1.5 */
+        t.ox = hud_l + 16 - 20 * 1.5f;
         t.oy = 8 - 98 * 1.5f;
         t.k = 1.5f;
         break;
     case GRP_EMERALDS: /* slots x 32..224 step 32 -> step 36 (x 1.125), y 84 -> 30, icons x1.5 */
-        t.ox = 640 - 16 - 18 - 224 * 1.125f;
+        t.ox = hud_r - 16 - 18 - 224 * 1.125f;
         t.oy = 30 - 84 * 1.5f;
         t.k = 1.5f;
         *kx = 1.125f;
@@ -567,8 +591,8 @@ static void project(const dcm_mtx_t *W, float x, float y, float *out) {
     float ey = wx * V->m[0][1] + wy * V->m[1][1] + wz * V->m[2][1] + V->m[3][1];
     float ez = wx * V->m[0][2] + wy * V->m[1][2] + wz * V->m[2][2] + V->m[3][2];
     float cw = -ez, iw = cw > 0.001f ? 1.0f / cw : 0.0f;
-    out[0] = (ex * s_cam.proj[0][0] * iw + 1.0f) * 320.0f;
-    out[1] = (1.0f - ey * s_cam.proj[1][1] * iw) * 240.0f;
+    out[0] = s_cam.vp_x + (ex * s_cam.proj[0][0] * iw + 1.0f) * 0.5f * s_cam.vp_w;
+    out[1] = s_cam.vp_y + (1.0f - ey * s_cam.proj[1][1] * iw) * 0.5f * s_cam.vp_h;
     out[2] = cw > 0.001f ? iw : -1.0f;
 }
 
@@ -768,24 +792,26 @@ static void draw_sprite2d_cmd(const SpCmd *c, int bright) {
     s_spr_fmt_clear();
 }
 
-/* BG layer of 256 x h at x2.5 with the BG scroll (wraps horizontally) */
+/* BG layer of 256 x h at x2.5 with the BG scroll (wraps horizontally across full view) */
 static void draw_bg_layer(int idx, float scrollx, float scrolly, float alpha, int bright, int list) {
     SpImg *im;
     void *tex = bg_tex(idx);
-    float ox, oy, y0;
-    int k;
+    float ox, oy, y0, xl, xr, tile_w, x0;
     im = &s_bgimg[idx];
-    if (!tex)
+    if (!tex || im->w <= 0)
         return;
+    sp_view_bounds(&xl, &xr);
     ox = -(float)(((int)scrollx % 256 + 256) % 256);
     oy = -scrolly;
     y0 = oy * 2.5f;
-    for (k = 0; k < 2; k++) {
-        float x0 = (ox + k * 256) * 2.5f;
-        quad(tex, im->tw, im->th, list, x0, y0, x0 + im->w * 2.5f, y0 + im->h * 2.5f, 0, 0, (float)im->w,
+    tile_w = (float)im->w * 2.5f;
+    x0 = ox * 2.5f;
+    while (x0 > xl)
+        x0 -= tile_w;
+    while (x0 < xr) {
+        quad(tex, im->tw, im->th, list, x0, y0, x0 + tile_w, y0 + im->h * 2.5f, 0, 0, (float)im->w,
              (float)im->h, s_z, ((u32)(alpha * 255.0f) << 24) | 0xffffff, white_offset(bright));
-        if (ox == 0)
-            break;
+        x0 += tile_w;
     }
     s_z += 0.01f;
 }
@@ -928,7 +954,9 @@ static void draw_controller_overlay(void) {
     if (g->taskC == 0 && g->timer == 0x5c && sp_legend_pending()) {
         static const int lines[7] = {PADL_CONTROLS, PADL_MOVE, PADL_ATTACK, PADL_TRICK, PADL_BUTTONS, PADL_PAUSE,
                                      PADL_BEGIN};
-        quad(NULL, 0, 0, LIST_TR, 0, 0, 640, 480, 0, 0, 0, 0, 805.0f, 0x80000000u, 0);
+        float xl, xr;
+        sp_view_bounds(&xl, &xr);
+        quad(NULL, 0, 0, LIST_TR, xl, 0, xr, 480, 0, 0, 0, 0, 805.0f, 0x80000000u, 0);
         pad_card(r, lines, 7, 810.0f);
         return;
     }
@@ -943,8 +971,10 @@ static void draw_controller_overlay(void) {
 void sp_render_frame(void) {
     int i;
     void *bbtex = NULL;
+    float xl, xr;
     if (!gSpecialStageWork)
         return;
+    sp_view_bounds(&xl, &xr);
     sp_camera_dcm(&s_cam);
     make_lights();
     s_z = 2.0f;
@@ -959,9 +989,14 @@ void sp_render_frame(void) {
 #endif
     if ((gSpDisplayMain.bg_enable & 4) && g_sp_layer_main[2] >= 0) {
         bbtex = bg_tex(g_sp_layer_main[2]);
-        if (bbtex)
-            quad(bbtex, s_bgimg[g_sp_layer_main[2]].tw, s_bgimg[g_sp_layer_main[2]].th, LIST_OP, 0, 0, 640, 480, 0, 0,
-                 256, 192, 0.0001f, 0xffffffff, 0);
+        if (bbtex) {
+            int tw = s_bgimg[g_sp_layer_main[2]].tw, th = s_bgimg[g_sp_layer_main[2]].th;
+            quad(bbtex, tw, th, LIST_OP, 0, 0, 640, 480, 0, 0, 256, 192, 0.0001f, 0xffffffff, 0);
+            if (xl < 0.0f)
+                quad(bbtex, tw, th, LIST_OP, xl, 0, 0, 480, 4, 0, 5, 192, 0.0001f, 0xffffffff, 0);
+            if (xr > 640.0f)
+                quad(bbtex, tw, th, LIST_OP, 640, 0, xr, 480, 251, 0, 252, 192, 0.0001f, 0xffffffff, 0);
+        }
     }
     for (i = 0; i < s_ncmd; i++)
         if (s_cmd[i].kind == SPD_MODEL)
@@ -996,10 +1031,10 @@ void sp_render_frame(void) {
         if (s_cmd[i].kind == SPD_MODEL)
             draw_model_cmd(&s_cmd[i], LIST_TR);
     if (g_sp_fog > 0)   /* fog colour 0x7fff, density = table value / 127 over the whole 3D */
-        quad(NULL, 0, 0, LIST_TR, 0, 0, 640, 480, 0, 0, 0, 0, 1.5f, ((u32)(g_sp_fog * 255 / 127) << 24) | 0xffffff, 0);
+        quad(NULL, 0, 0, LIST_TR, xl, 0, xr, 480, 0, 0, 0, 0, 1.5f, ((u32)(g_sp_fog * 255 / 127) << 24) | 0xffffff, 0);
     for (i = 0; i < s_ncmd; i++) {
         if (s_cmd[i].kind == SPD_FADEQUAD)   /* 3D white quad (alpha n/31) in front of the camera */
-            quad(NULL, 0, 0, LIST_TR, 0, 0, 640, 480, 0, 0, 0, 0, 1.6f, ((u32)(s_cmd[i].a * 255 / 31) << 24) | 0xffffff, 0);
+            quad(NULL, 0, 0, LIST_TR, xl, 0, xr, 480, 0, 0, 0, 0, 1.6f, ((u32)(s_cmd[i].a * 255 / 31) << 24) | 0xffffff, 0);
         else if (s_cmd[i].kind == SPD_RATINGBAR) {
             /* SpecialStageHud_Unk_ov001_02308884: ortho quads x 32..224, y 176..184 (DS px) */
             u16 col = sp_rom_u16(0x02317090 + (u32)s_cmd[i].a * 2);
@@ -1015,14 +1050,14 @@ void sp_render_frame(void) {
     }
     render_2d();
     if (special_paused())   /* the frozen frame, dimmed; the pause card (draw_controller_overlay) over it */
-        quad(NULL, 0, 0, LIST_TR, 0, 0, 640, 480, 0, 0, 0, 0, 800.0f, 0x80000000u, 0);
+        quad(NULL, 0, 0, LIST_TR, xl, 0, xr, 480, 0, 0, 0, 0, 800.0f, 0x80000000u, 0);
     draw_controller_overlay();
     if (gSpDisplayMain.bright != 0) {
         int b = gSpDisplayMain.bright < 0 ? -gSpDisplayMain.bright : gSpDisplayMain.bright;
         u32 rgb = gSpDisplayMain.bright > 0 ? 0xffffff : 0;
         if (b > 16)
             b = 16;
-        quad(NULL, 0, 0, LIST_TR, 0, 0, 640, 480, 0, 0, 0, 0, 900.0f, ((u32)(b * 255 / 16) << 24) | rgb, 0);
+        quad(NULL, 0, 0, LIST_TR, xl, 0, xr, 480, 0, 0, 0, 0, 900.0f, ((u32)(b * 255 / 16) << 24) | rgb, 0);
     }
 #ifdef _arch_dreamcast
     pvr_list_finish();

@@ -107,9 +107,12 @@ static void read_display_options(void) {
     srpc_hud_scale = display_option("RUSH_HUD_SCALE", 100, 75, 200, 25);
     srpc_hud_position = display_option("RUSH_HUD_POSITION", 0, 0, 1, 1);
     srpc_hud_mode = display_option("RUSH_HUD_MODE", 0, 0, 2, 1);
-    diagnostics_write("View wide=%d camera=%d zoom=%d boss=%d HUD scale=%d position=%d mode=%d",
+    if (display_option("RUSH_FULLSCREEN", 0, 0, 1, 1))
+        platform_sdl_set_fullscreen(1);
+    diagnostics_write("View wide=%d camera=%d zoom=%d boss=%d HUD scale=%d position=%d mode=%d fullscreen=%d",
                       srpc_display.wide, srpc_display.camera, srpc_display.zoom, srpc_display.boss_zoom,
-                      srpc_hud_scale, srpc_hud_position, srpc_hud_mode);
+                      srpc_hud_scale, srpc_hud_position, srpc_hud_mode,
+                      display_option("RUSH_FULLSCREEN", 0, 0, 1, 1));
 }
 
 #ifdef _WIN32
@@ -328,8 +331,10 @@ int main(int argc, char **argv) {
             platform_input_set_script(argv[++i]);
         } else if (strcmp(argv[i], "--headless") == 0) {
             s_headless = 1;
+        } else if (strcmp(argv[i], "--fullscreen") == 0) {
+            platform_sdl_set_fullscreen(1);
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf("Usage: %s [--data <disc_dir>] [--mods <dir>] [--no-mods] [--trace-mods] [--save <file.sav>] [--headless] [--max-frames N] [--screenshot <out.bmp>] [--dump-wav <out.wav>]\n",
+            printf("Usage: %s [--data <disc_dir>] [--mods <dir>] [--no-mods] [--trace-mods] [--save <file.sav>] [--fullscreen] [--headless] [--max-frames N] [--screenshot <out.bmp>] [--dump-wav <out.wav>]\n",
                    argv[0]);
             return 0;
         }

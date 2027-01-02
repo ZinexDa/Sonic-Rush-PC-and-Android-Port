@@ -950,10 +950,22 @@ static void run_special_stage(Level *lv, int stage)
                 input_poll(&in);
                 sweep_input(&in);
                 r = special_run_frame(&in);
+#ifdef SRDC_PLATFORM_PREFIX_H
+                if (srpc_display.wide && !srpc_dual_requested() && !srpc_is_portrait()) {
+                    float aspect = srpc_stage_aspect();
+                    float cw = 480.0f * aspect;
+                    render_set_view(320.0f - cw * 0.5f, 0.0f, cw, 480.0f, 1.0f, 0);
+                } else {
+                    render_reset_view();
+                }
+#endif
                 FRAME_BEGIN(); special_draw(); render_end_frame();
                 sound_update(); audio_update();
                 if(r) break;
             }
+#ifdef SRDC_PLATFORM_PREFIX_H
+            render_reset_view();
+#endif
             audio_load_begin();   /* the retry or act reload: fade the special-stage music out */
             bracket_open = 1;
             if(r == 3) {

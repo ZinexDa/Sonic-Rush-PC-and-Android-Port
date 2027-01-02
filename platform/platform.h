@@ -22,6 +22,7 @@ int platform_fs_resolve(const char *path, char *out, size_t out_sz);
 void platform_save_init(const char *save_path);
 
 /* SDL2 window, OpenGL context, event pump, input */
+void platform_sdl_set_fullscreen(int fullscreen);
 int platform_sdl_init(int headless);
 void platform_sdl_shutdown(void);
 void platform_sdl_pump(void);

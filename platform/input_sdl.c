@@ -5,11 +5,14 @@
 #include "compat/rush_display.h"
 #include "../dreamcast/dreamcast/game/engine/input.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #ifdef __ANDROID__
 #include <jni.h>
 #endif
+
+extern float g_view_x, g_view_w;
 
 int g_input_deadzone = 32;
 int g_input_dir_threshold = 64;
@@ -30,6 +33,7 @@ static Gamepad s_pads[2];
 static int s_pad_count; /* also read by the Android UI thread */
 static int s_focus_lost;
 static int s_headless = 0;
+static int s_fullscreen = 0;
 static int s_quit = 0;
 static int s_sdl_ready = 0;
 static volatile int s_in_background = 0;
@@ -142,10 +146,14 @@ static int configure_keyboard(const char *spec) {
 
 static uint32_t keyboard_buttons(const Uint8 *state) {
     uint32_t buttons = 0;
+    int alt = state[SDL_SCANCODE_LALT] || state[SDL_SCANCODE_RALT];
     for (size_t i = 0; i < SDL_arraysize(default_keyboard); ++i) {
         const KeyboardRow *row = &s_keyboard[i];
         for (size_t j = 0; j < SDL_arraysize(row->keys); ++j) {
-            if (row->keys[j] && state[row->keys[j]]) {
+            SDL_Scancode key = row->keys[j];
+            if (alt && (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER))
+                continue;
+            if (key && state[key]) {
                 buttons |= row->action;
                 break;
             }
@@ -344,10 +352,14 @@ static void pointer_map_drawable(int px, int py, int *ds_x, int *ds_y) {
     }
     u = (float)(px - vx) / (float)vw;
     v = (float)(py - vy) / (float)vh;
-    x = (int)(u * 256.0f);
+    if (g_view_w > 640.0f) {
+        x = (int)floorf((g_view_x + u * g_view_w) / 2.5f);
+    } else {
+        x = (int)(u * 256.0f);
+        if (x < 0) x = 0;
+        if (x > 255) x = 255;
+    }
     y = (int)(v * 192.0f);
-    if (x < 0) x = 0;
-    if (x > 255) x = 255;
     if (y < 0) y = 0;
     if (y > 191) y = 191;
     *ds_x = x;
@@ -443,6 +455,24 @@ static void sync_controllers(void) {
     __atomic_store_n(&s_pad_count, count, __ATOMIC_RELAXED);
 }
 
+void platform_sdl_set_fullscreen(int fullscreen) {
+    s_fullscreen = fullscreen ? 1 : 0;
+}
+
+#ifndef __ANDROID__
+static void toggle_fullscreen(void) {
+    if (!s_window || s_headless)
+        return;
+    s_fullscreen = !s_fullscreen;
+    if (SDL_SetWindowFullscreen(s_window, s_fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) != 0) {
+        SRPC_LOGE("platform: SDL_SetWindowFullscreen failed: %s", SDL_GetError());
+        s_fullscreen = !s_fullscreen;
+        return;
+    }
+    diagnostics_write("Fullscreen %s", s_fullscreen ? "on" : "off");
+}
+#endif
+
 int platform_sdl_init(int headless) {
     uint32_t flags = SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_TIMER | SDL_INIT_GAMECONTROLLER;
     uint32_t win_flags;
@@ -495,6 +525,8 @@ int platform_sdl_init(int headless) {
     win_flags = SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_RESIZABLE;
 #else
     win_flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | (headless ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN);
+    if (!headless && s_fullscreen)
+        win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
 #endif
     int initial_w = 640, initial_h = 480;
 #ifndef __ANDROID__
@@ -645,8 +677,14 @@ void platform_sdl_pump(void) {
             break;
 #ifndef __ANDROID__
         case SDL_KEYDOWN:
-            if (ev.key.keysym.sym == SDLK_ESCAPE)
+            if (ev.key.keysym.sym == SDLK_ESCAPE) {
                 s_quit = 1;
+            } else if (!ev.key.repeat &&
+                       (ev.key.keysym.sym == SDLK_F11 ||
+                        ((ev.key.keysym.sym == SDLK_RETURN || ev.key.keysym.sym == SDLK_KP_ENTER) &&
+                         (ev.key.keysym.mod & KMOD_ALT)))) {
+                toggle_fullscreen();
+            }
             break;
 #endif
         case SDL_FINGERDOWN: {

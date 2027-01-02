@@ -244,7 +244,14 @@ function displaySetting(key, label, labels, help, values = labels.map((_, i) => 
 
 function display() {
   $('#heading').textContent = 'DISPLAY';
-  const {fps120, dualScreen, stackedScreens} = state.gameOptions;
+  const {fullscreen, fps120, dualScreen, stackedScreens} = state.gameOptions;
+  const toggleFull = () => saveDisplay({fullscreen: !fullscreen}, 'fullscreen');
+  const full = modSwitch('fullscreen', fullscreen, toggleFull, 'FULLSCREEN', 'Fullscreen');
+  full.changeSetting = toggleFull;
+  full.onfocus = () => displayHelp('FULLSCREEN',
+    'Start the game in a borderless fullscreen window. Press F11 or Alt+Enter in game to switch at any time.',
+    'Display changes save automatically for the next game.');
+  panel.append(full);
   const toggle = () => saveDisplay({fps120: !fps120}, 'fps120');
   const fps = modSwitch('fps120', fps120, toggle, '120 FPS', '120 FPS');
   fps.changeSetting = toggle;
@@ -258,7 +265,7 @@ function display() {
     'Show both DS screens in regular stages. Turn Dual Screen off to restore Widescreen and camera settings.');
   displaySetting('wide', 'WIDESCREEN', ['OFF', 'AUTO', '16:9', '16:10', '21:9'],
     dualScreen ? 'Turn Dual Screen off to use Widescreen. Your preferred aspect ratio stays saved.' :
-      'See more of each regular stage. Auto follows your window up to 21:9. Off keeps the classic 4:3 view.');
+      'See more of regular stages and Special Stages. Auto follows your window up to 21:9. Off keeps the classic 4:3 view.');
   choice('CAMERA', 'camera', () => go('camera')).onfocus = () =>
     displayHelp('CAMERA', dualScreen ? 'Turn Dual Screen off to adjust stage framing. Boss Zoom stays available.' :
       'Choose how the camera follows you. Set the view distance for stages and bosses separately.');
@@ -266,7 +273,7 @@ function display() {
     displayHelp('HUD', 'Adjust the size, position and visibility of counters in stages and boss fights.');
   choice('DEFAULTS', 'reset-display', () => {
     message('RESET DISPLAY?', 'Restore the original screen, frame rate, camera and HUD settings?',
-      [['CANCEL'], ['RESET', () => saveDisplay(state.defaultDisplay, 'fps120')]]);
+      [['CANCEL'], ['RESET', () => saveDisplay(state.defaultDisplay, 'fullscreen')]]);
   }).onfocus = () => displayHelp('DISPLAY DEFAULTS',
     'Restore the original display, camera and HUD settings. Your controls and audio stay the same.');
 }

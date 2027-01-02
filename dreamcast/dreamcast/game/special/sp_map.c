@@ -313,5 +313,18 @@ void SpecialStageMap_Draw(void) {
         g_sp_mtx_slot[0x1e] = m2;
         sp_draw_model(&g->models[k_seg[e->type].draw], 0);
     }
+#ifdef SRDC_PLATFORM_PREFIX_H
+    {
+        extern float g_view_w;
+        s32 saved_sx = g->sky.scale[0];
+        if (g_view_w > 640.0f) {
+            float wide_scale = (g_view_w / 640.0f) * 1.15f;
+            g->sky.scale[0] = (s32)(0x320000 * wide_scale);
+        }
+        sp_draw_model(&g->sky, 0);
+        g->sky.scale[0] = saved_sx;
+    }
+#else
     sp_draw_model(&g->sky, 0);
+#endif
 }

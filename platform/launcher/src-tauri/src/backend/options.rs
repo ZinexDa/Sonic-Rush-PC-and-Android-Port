@@ -39,6 +39,7 @@ pub struct GameOptions {
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct DisplaySettings {
+    fullscreen: bool,
     fps120: bool,
     dual_screen: bool,
     stacked_screens: bool,
@@ -66,6 +67,7 @@ impl Default for GameOptions {
 impl Default for DisplaySettings {
     fn default() -> Self {
         Self {
+            fullscreen: false,
             fps120: false,
             dual_screen: false,
             stacked_screens: false,
@@ -101,7 +103,8 @@ impl DisplaySettings {
             (true, false) => "1",
             (true, true) => "2",
         };
-        game.env("RUSH_120FPS", if self.fps120 { "1" } else { "0" })
+        game.env("RUSH_FULLSCREEN", if self.fullscreen { "1" } else { "0" })
+            .env("RUSH_120FPS", if self.fps120 { "1" } else { "0" })
             .env("RUSH_DUAL_SCREEN", dual_mode)
             .env(
                 "RUSH_WIDE",
@@ -193,6 +196,7 @@ mod tests {
         fs::write(root.0.join(executable("sonicrush")), "").unwrap();
         let game = app.game_command().unwrap();
         for (name, expected) in [
+            ("RUSH_FULLSCREEN", "0"),
             ("RUSH_DUAL_SCREEN", "0"),
             ("RUSH_WIDE", "0"),
             ("RUSH_CAMERA", "0"),
@@ -219,6 +223,7 @@ mod tests {
             sfx: 67,
             gamepad: [2, 1, 0, 3, 4, 5, 0, 5, 6],
             display: DisplaySettings {
+                fullscreen: true,
                 fps120: true,
                 dual_screen: true,
                 wide: 3,
@@ -253,6 +258,7 @@ mod tests {
         assert_eq!(env("RUSH_MUSIC_VOLUME"), "0");
         assert_eq!(env("RUSH_SFX_VOLUME"), "67");
         assert_eq!(env("RUSH_GAMEPAD"), "2,1,0,3,4,5,0,5,6");
+        assert_eq!(env("RUSH_FULLSCREEN"), "1");
         assert_eq!(env("RUSH_120FPS"), "1");
         assert_eq!(env("RUSH_DUAL_SCREEN"), "1");
         assert_eq!(env("RUSH_WIDE"), "0");
@@ -287,6 +293,7 @@ mod tests {
         );
         assert!(options.validate().is_ok());
         let saved = serde_json::to_value(options).unwrap();
+        assert_eq!(saved["fullscreen"], false);
         assert_eq!(saved["fps120"], false);
         assert_eq!(saved["dualScreen"], false);
         assert_eq!(saved["stackedScreens"], false);
