@@ -11,6 +11,28 @@
  */
 #include "dcp_player.h"
 #include "dcp_collision.h"
+#include "dcp_mod.h"
+
+DcpModConfig g_dcp_mod;
+DcpModState g_dcp_mod_state;
+
+void dcp_mod_reset_state(void) {
+    g_dcp_mod_state.super_active = 0;
+    g_dcp_mod_state.super_drain_timer = 0;
+    g_dcp_mod_state.air_boost_used = 0;
+    g_dcp_mod_state.stomping = 0;
+}
+
+int dcp_mod_is_super(const DcPlayer *p) {
+    return p && p->pid == 0 && g_dcp_mod_state.super_active;
+}
+
+static s16 mod_scale_s16(s32 val, int mult, s32 min_v, s32 max_v) {
+    s32 v = (val * mult) / 100;
+    if (v < min_v) v = min_v;
+    if (v > max_v) v = max_v;
+    return (s16)v;
+}
 
 #define H g_dcp_hooks
 #define W g_dcp_world
@@ -70,6 +92,40 @@ void dcp_player_load_physics(DcPlayer *w) {
     if (w->pf & 0x4000000) {
         w->jump = (w->jump >> 1) + (w->jump >> 2);
         w->gravity = w->gravity >> 1;
+    }
+    if (g_dcp_mod.active && w->pid == 0) {
+        s16 orig_top = w->top;
+        if (g_dcp_mod.phys_top_mult > 0 && g_dcp_mod.phys_top_mult != 100) {
+            w->top = mod_scale_s16(w->top, g_dcp_mod.phys_top_mult, 1, 0x2000);
+            w->hs_top = mod_scale_s16(w->hs_top, g_dcp_mod.phys_top_mult, 1, 0x2000);
+            w->boost_top = mod_scale_s16(w->boost_top, g_dcp_mod.phys_top_mult, 1, 0x2000);
+            w->gnd_max = mod_scale_s16(w->gnd_max, g_dcp_mod.phys_top_mult, 1, 0x2000);
+        }
+        if (g_dcp_mod.phys_accel_mult > 0 && g_dcp_mod.phys_accel_mult != 100) {
+            w->acc = mod_scale_s16(w->acc, g_dcp_mod.phys_accel_mult, 1, 0x1000);
+            w->boost_acc = mod_scale_s16(w->boost_acc, g_dcp_mod.phys_accel_mult, 1, 0x1000);
+        }
+        if (g_dcp_mod.phys_jump_mult > 0 && g_dcp_mod.phys_jump_mult != 100) {
+            w->jump = mod_scale_s16(w->jump, g_dcp_mod.phys_jump_mult, 1, 0x1800);
+        }
+        if (g_dcp_mod_state.super_active) {
+            if (g_dcp_mod.super_speed_mult > 0 && g_dcp_mod.super_speed_mult != 100) {
+                w->top = mod_scale_s16(w->top, g_dcp_mod.super_speed_mult, 1, 0x2000);
+                w->hs_top = mod_scale_s16(w->hs_top, g_dcp_mod.super_speed_mult, 1, 0x2000);
+                w->boost_top = mod_scale_s16(w->boost_top, g_dcp_mod.super_speed_mult, 1, 0x2000);
+                w->gnd_max = mod_scale_s16(w->gnd_max, g_dcp_mod.super_speed_mult, 1, 0x2000);
+            }
+            if (g_dcp_mod.super_jump_mult > 0 && g_dcp_mod.super_jump_mult != 100) {
+                w->jump = mod_scale_s16(w->jump, g_dcp_mod.super_jump_mult, 1, 0x1800);
+            }
+        }
+        if (w->top != orig_top) {
+            w->run_thr[0] = (s16)dcp_mul_double(w->top, DCP_D_0_15);
+            w->run_thr[1] = (s16)dcp_mul_double(w->top, DCP_D_0_3);
+            w->run_thr[2] = (s16)dcp_mul_double(w->top, DCP_D_0_5);
+            w->run_thr[3] = (s16)dcp_mul_double(w->top, DCP_D_0_7);
+            w->run_thr[4] = (s16)dcp_mul_double(w->top, DCP_D_0_9);
+        }
     }
 }
 
@@ -169,6 +225,8 @@ void dcp_player_create(DcPlayer *w, u8 chara, u8 pid, s32 x_px, s32 y_px) {
     w->act_348 = NULL;
     w->unk3CA = 0;
     w->trick_obj = NULL;
+    if (w->pid == 0)
+        dcp_mod_reset_state();
     dcp_player_init_state(w);
     w->x = x_px << 8;
     w->y = y_px << 8;
@@ -363,6 +421,8 @@ void dcp_player_in(DcPlayer *w) {
             w->boost_top = t->boost_top;
             w->gnd_max = t->gnd_max;
             w->hs_min = t->hs_min;
+            if (g_dcp_mod.active && w->pid == 0)
+                dcp_player_load_physics(w);
         }
     }
     if (w->respawn_inv != 0)
@@ -387,6 +447,65 @@ void dcp_player_in(DcPlayer *w) {
         w->invinc--;
         if (w->invinc == 0)
             w->disp_flags &= ~0x20;
+    }
+    if (g_dcp_mod.active && w->pid == 0 && !(W.flags & 0x20)) {
+        if (w->move_flags & DCP_MF_GROUND)
+            g_dcp_mod_state.air_boost_used = 0;
+        if (g_dcp_mod.super_enabled && W.zone < 9 && (W.act < 2 || g_dcp_mod.super_allow_bosses)) {
+            if (!g_dcp_mod_state.super_active) {
+                int sel_trig = (w->pressed & DCP_KEY_SELECT) != 0;
+                int lr_trig = (((w->held & DCP_KEY_L) && (w->pressed & DCP_KEY_R)) ||
+                               ((w->held & DCP_KEY_R) && (w->pressed & DCP_KEY_L)));
+                int trig = g_dcp_mod.super_trigger == DCP_MOD_TRIGGER_SELECT ? sel_trig :
+                           g_dcp_mod.super_trigger == DCP_MOD_TRIGGER_LR ? lr_trig : (sel_trig || lr_trig);
+                if (trig && w->rings >= g_dcp_mod.super_ring_cost &&
+                    (!g_dcp_mod.super_require_clear || g_dcp_mod_state.game_cleared) &&
+                    !(w->pf & (DCP_PF_DEAD | DCP_PF_NOINPUT | DCP_PF_GOAL))) {
+                    g_dcp_mod_state.super_active = 1;
+                    g_dcp_mod_state.super_drain_timer = g_dcp_mod.super_ring_drain > 0 ? g_dcp_mod.super_ring_drain : 60;
+                    dcp_player_load_physics(w);
+                    w->tension = 0x12c0;
+                    w->tension_max = 0x140;
+                    if (g_dcp_mod.super_invincible) {
+                        w->invinc = 2;
+                        w->disp_flags &= ~0x20;
+                    }
+                    sfx(w, DCP_CH_GLOBAL, 0x3a);
+                    sfx(w, DCP_CH_VOICE, w->chara != 1 ? 0xa : 0x17);
+                    if (H.shake)
+                        H.shake(H.ctx, 6);
+                    if (H.effect)
+                        H.effect(H.ctx, w, DCP_FX_BOOST_BURST, 0, 0);
+                }
+            } else {
+                if ((w->pf & (DCP_PF_DEAD | DCP_PF_GOAL)) || w->rings <= 0) {
+                    g_dcp_mod_state.super_active = 0;
+                    w->invinc = 0;
+                    w->disp_flags &= ~0x20;
+                    dcp_player_load_physics(w);
+                } else {
+                    w->tension = 0x12c0;
+                    w->tension_max = 0x140;
+                    if (g_dcp_mod.super_invincible) {
+                        w->invinc = 2;
+                        w->disp_flags &= ~0x20;
+                    }
+                    if (W.flags & 1) {
+                        g_dcp_mod_state.super_drain_timer--;
+                        if (g_dcp_mod_state.super_drain_timer <= 0) {
+                            g_dcp_mod_state.super_drain_timer = g_dcp_mod.super_ring_drain > 0 ? g_dcp_mod.super_ring_drain : 60;
+                            w->rings--;
+                            if (w->rings <= 0) {
+                                g_dcp_mod_state.super_active = 0;
+                                w->invinc = 0;
+                                w->disp_flags &= ~0x20;
+                                dcp_player_load_physics(w);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     if (!(w->move_flags & 0x100) && !(w->pf & 0x1000000) && (W.zone != 6 || W.act != 0)) {
         if (W.death_y - 0x1a <= (w->y >> 8))
@@ -715,5 +834,7 @@ common:
     w->hs_timer = 0;
     w->unk44 = 0;
     w->unk46 = 0;
+    if (w->pid == 0)
+        dcp_mod_reset_state();
     dcp_player_init_state(w);
 }

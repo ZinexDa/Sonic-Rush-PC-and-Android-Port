@@ -1,4 +1,4 @@
-/* Format v1: UTF-8 mod.ini, one disc/ tree of port-native resources. */
+/* Format v1/v2: UTF-8 mod.ini, disc/ resources (optional in v2 with gameplay rules). */
 #include "mod_internal.h"
 
 #include <stdarg.h>
@@ -68,8 +68,118 @@ char *mod_next_line(char **p) {
 
 #define ISSUE(...) mod_error(info->error, sizeof(info->error), __VA_ARGS__)
 
-int mod_read_info(const char *dir, SrModInfo *info) {
+void mod_gameplay_defaults(SrModGameplay *g) {
+    *g = (SrModGameplay){
+        .active = 0,
+        .super_enabled = 0,
+        .super_require_clear = 1,
+        .super_ring_cost = 50,
+        .super_ring_drain = 60,
+        .super_speed_mult = 135,
+        .super_jump_mult = 115,
+        .super_allow_bosses = 1,
+        .super_invincible = 1,
+        .super_trigger = SR_MOD_TRIGGER_ANY,
+        .air_boost = 0,
+        .homing_rush = 0,
+        .stomp = 0,
+        .special_stage_retry = 0,
+        .phys_top_mult = 100,
+        .phys_accel_mult = 100,
+        .phys_jump_mult = 100
+    };
+}
+
+int mod_gameplay_is_active(const SrModGameplay *g) {
+    return g && (g->super_enabled || g->air_boost || g->homing_rush || g->stomp ||
+                 g->special_stage_retry || g->phys_top_mult != 100 ||
+                 g->phys_accel_mult != 100 || g->phys_jump_mult != 100);
+}
+
+static int parse_bool(const char *s, int *out) {
+    if (!mod_casecmp(s, "true") || !strcmp(s, "1")) { *out = 1; return 0; }
+    if (!mod_casecmp(s, "false") || !strcmp(s, "0")) { *out = 0; return 0; }
+    return -1;
+}
+
+static int parse_int(const char *s, int lo, int hi, int *out) {
+    if (!*s) return -1;
+    long val = 0;
+    for (const char *p = s; *p; p++) {
+        if (*p < '0' || *p > '9') return -1;
+        val = val * 10 + (*p - '0');
+        if (val > hi) return -1;
+    }
+    if (val < lo) return -1;
+    *out = (int)val;
+    return 0;
+}
+
+static int parse_trigger(const char *s, int *out) {
+    if (!mod_casecmp(s, "any")) { *out = SR_MOD_TRIGGER_ANY; return 0; }
+    if (!mod_casecmp(s, "select")) { *out = SR_MOD_TRIGGER_SELECT; return 0; }
+    if (!mod_casecmp(s, "lr")) { *out = SR_MOD_TRIGGER_LR; return 0; }
+    return -1;
+}
+
+enum { SEC_MOD, SEC_SUPER, SEC_MOVESET, SEC_QOL, SEC_PHYSICS };
+enum { GP_BOOL, GP_INT, GP_TRIGGER };
+
+static int parse_gameplay_field(int section, const char *key, const char *value,
+                                SrModInfo *info, ModGameplaySpec *spec) {
+    struct GpField {
+        int section;
+        const char *name;
+        unsigned bit;
+        int kind;
+        int lo, hi;
+        int *out;
+    };
+    SrModGameplay *g = &spec->values;
+    struct GpField gp_fields[] = {
+        {SEC_SUPER,   "Enabled",           MOD_GP_SUPER_ENABLED,       GP_BOOL,    0,   1,   &g->super_enabled},
+        {SEC_SUPER,   "RequireClear",      MOD_GP_SUPER_REQUIRE_CLEAR, GP_BOOL,    0,   1,   &g->super_require_clear},
+        {SEC_SUPER,   "RingCost",          MOD_GP_SUPER_RING_COST,     GP_INT,     1,   999, &g->super_ring_cost},
+        {SEC_SUPER,   "RingDrainFrames",   MOD_GP_SUPER_RING_DRAIN,    GP_INT,     15,  600, &g->super_ring_drain},
+        {SEC_SUPER,   "SpeedMult",         MOD_GP_SUPER_SPEED_MULT,    GP_INT,     100, 200, &g->super_speed_mult},
+        {SEC_SUPER,   "JumpMult",          MOD_GP_SUPER_JUMP_MULT,     GP_INT,     100, 160, &g->super_jump_mult},
+        {SEC_SUPER,   "AllowBosses",       MOD_GP_SUPER_ALLOW_BOSSES,  GP_BOOL,    0,   1,   &g->super_allow_bosses},
+        {SEC_SUPER,   "Invincible",        MOD_GP_SUPER_INVINCIBLE,    GP_BOOL,    0,   1,   &g->super_invincible},
+        {SEC_SUPER,   "Trigger",           MOD_GP_SUPER_TRIGGER,       GP_TRIGGER, 0,   2,   &g->super_trigger},
+        {SEC_MOVESET, "AirBoost",          MOD_GP_AIR_BOOST,           GP_BOOL,    0,   1,   &g->air_boost},
+        {SEC_MOVESET, "HomingRush",        MOD_GP_HOMING_RUSH,         GP_BOOL,    0,   1,   &g->homing_rush},
+        {SEC_MOVESET, "Stomp",             MOD_GP_STOMP,               GP_BOOL,    0,   1,   &g->stomp},
+        {SEC_QOL,     "SpecialStageRetry", MOD_GP_SPECIAL_STAGE_RETRY, GP_BOOL,    0,   1,   &g->special_stage_retry},
+        {SEC_PHYSICS, "TopSpeedMult",      MOD_GP_PHYS_TOP_MULT,       GP_INT,     50,  200, &g->phys_top_mult},
+        {SEC_PHYSICS, "AccelMult",         MOD_GP_PHYS_ACCEL_MULT,     GP_INT,     50,  200, &g->phys_accel_mult},
+        {SEC_PHYSICS, "JumpMult",          MOD_GP_PHYS_JUMP_MULT,      GP_INT,     50,  200, &g->phys_jump_mult}
+    };
+    for (size_t i = 0; i < sizeof(gp_fields) / sizeof(*gp_fields); i++) {
+        struct GpField *f = &gp_fields[i];
+        if (f->section != section || mod_casecmp(key, f->name)) continue;
+        if (spec->set_mask & f->bit)
+            return ISSUE("Repeated %s in mod.ini", f->name);
+        if (strpbrk(value, "\r\t"))
+            return ISSUE("Invalid %s in mod.ini", f->name);
+        int rc = -1;
+        if (f->kind == GP_BOOL) rc = parse_bool(value, f->out);
+        else if (f->kind == GP_INT) rc = parse_int(value, f->lo, f->hi, f->out);
+        else if (f->kind == GP_TRIGGER) rc = parse_trigger(value, f->out);
+        if (rc)
+            return ISSUE("Invalid value for %s in mod.ini: %.80s", f->name, value);
+        spec->set_mask |= f->bit;
+        return 0;
+    }
+    return ISSUE("Unknown mod.ini field: %.80s", key);
+}
+
+int mod_read_info(const char *dir, SrModInfo *info, ModGameplaySpec *out_spec) {
     char path[SR_MOD_PATH], buf[8193], format[8] = "";
+    ModGameplaySpec spec;
+    mod_gameplay_defaults(&spec.values);
+    spec.set_mask = 0;
+    info->format = 1;
+    info->has_gameplay = 0;
     struct Field { const char *name; char *out; size_t cap; int seen; };
     struct Field fields[] = {
         {"Id", info->id, sizeof(info->id), 0}, {"Name", info->name, sizeof(info->name), 0},
@@ -78,29 +188,47 @@ int mod_read_info(const char *dir, SrModInfo *info) {
     };
     if (sr_mod_join(path, sizeof(path), dir, "mod.ini")) return ISSUE("Path too long");
     char *p = mod_read_text(path, buf, sizeof(buf));
-    if (!p) return ISSUE("Expected UTF-8 mod.ini (max 8 KiB) and disc/");
+    if (!p) return ISSUE("Expected UTF-8 mod.ini (max 8 KiB)");
     char *line;
+    int section = SEC_MOD, saw_gameplay = 0;
     while ((line = mod_next_line(&p))) {
-        if (!mod_casecmp(line, "[Mod]")) continue;
+        if (line[0] == '[') {
+            if (!mod_casecmp(line, "[Mod]")) section = SEC_MOD;
+            else if (!mod_casecmp(line, "[SuperForm]")) { section = SEC_SUPER; saw_gameplay = 1; }
+            else if (!mod_casecmp(line, "[Moveset]")) { section = SEC_MOVESET; saw_gameplay = 1; }
+            else if (!mod_casecmp(line, "[QoL]")) { section = SEC_QOL; saw_gameplay = 1; }
+            else if (!mod_casecmp(line, "[Physics]")) { section = SEC_PHYSICS; saw_gameplay = 1; }
+            else return ISSUE("Unknown mod.ini section: %.80s", line);
+            continue;
+        }
         char *value = strchr(line, '=');
-        if (!value) return ISSUE("Expected [Mod] or key=value in mod.ini");
+        if (!value) return ISSUE("Expected [section] or key=value in mod.ini");
         *value++ = 0;
         line = trim(line);
         value = trim(value);
-        size_t i;
-        for (i = 0; i < sizeof(fields) / sizeof(*fields); i++) {
-            struct Field *f = &fields[i];
-            if (mod_casecmp(line, f->name)) continue;
-            if (f->seen++ || strlen(value) >= f->cap || strpbrk(value, "\r\t"))
-                return ISSUE("Invalid or repeated %s in mod.ini", f->name);
-            strcpy(f->out, value);
-            break;
+        if (section == SEC_MOD) {
+            size_t i;
+            for (i = 0; i < sizeof(fields) / sizeof(*fields); i++) {
+                struct Field *f = &fields[i];
+                if (mod_casecmp(line, f->name)) continue;
+                if (f->seen++ || strlen(value) >= f->cap || strpbrk(value, "\r\t"))
+                    return ISSUE("Invalid or repeated %s in mod.ini", f->name);
+                strcpy(f->out, value);
+                break;
+            }
+            if (i == sizeof(fields) / sizeof(*fields)) return ISSUE("Unknown mod.ini field: %.80s", line);
+        } else if (parse_gameplay_field(section, line, value, info, &spec)) {
+            return -1;
         }
-        if (i == sizeof(fields) / sizeof(*fields)) return ISSUE("Unknown mod.ini field: %.80s", line);
     }
-    if (format[0] && strcmp(format, "1")) return ISSUE("Unsupported mod format");
+    if (!format[0] || !strcmp(format, "1")) info->format = 1;
+    else if (!strcmp(format, "2")) info->format = 2;
+    else return ISSUE("Unsupported mod format");
+    if (saw_gameplay && info->format != 2) return ISSUE("Gameplay sections require Format=2");
     if (!mod_valid_id(info->id)) return ISSUE("Id must match [a-z0-9][a-z0-9._-]{0,62} and be a safe filename");
     if (!info->name[0]) strcpy(info->name, info->id);
+    info->has_gameplay = (info->format == 2 && mod_gameplay_is_active(&spec.values)) ? 1 : 0;
+    if (out_spec) *out_spec = spec;
     return 0;
 }
 
@@ -245,9 +373,10 @@ int mod_scan_files(const char *dir, const char *copy_to, SrModInfo *info, SrMods
     size_t start = mods->used;
     if (sr_mod_list(dir, visit, &w)) {
         if (!info->error[0]) ISSUE("Cannot read or copy package");
-    } else if (!info->files) {
-        ISSUE("No resources in disc/");
-    } else {
+    } else if (!info->files && !(info->format == 2 && info->has_gameplay)) {
+        ISSUE(info->format == 2 ? "No resources in disc/ or gameplay rules in mod.ini"
+                                : "No resources in disc/");
+    } else if (info->files) {
         qsort(mods->index + start, mods->used - start, sizeof(ModFile), mod_file_compare);
         for (size_t i = start + 1; i < mods->used; i++) {
             if (!mod_casecmp(mods->index[i - 1].key, mods->index[i].key)) {

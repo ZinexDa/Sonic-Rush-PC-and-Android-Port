@@ -26,10 +26,35 @@ static void print_catalog(const SrMods *mods) {
         printf(",\"description\":"); json_string(m->description);
         printf(",\"folder\":"); json_string(m->folder);
         printf(",\"error\":"); json_string(m->error);
-        printf(",\"files\":%d,\"shadowed\":%d,\"enabled\":%s,\"managed\":%s}",
-               m->files, m->shadowed, m->enabled ? "true" : "false", m->managed ? "true" : "false");
+        printf(",\"files\":%d,\"shadowed\":%d,\"format\":%d,\"gameplay\":%s,\"enabled\":%s,\"managed\":%s}",
+               m->files, m->shadowed, m->format, m->has_gameplay ? "true" : "false",
+               m->enabled ? "true" : "false", m->managed ? "true" : "false");
     }
     puts("]");
+}
+
+static void print_gameplay(const SrMods *mods) {
+    const SrModGameplay *g = sr_mods_gameplay(mods);
+    static const char *const triggers[] = { "any", "select", "lr" };
+    const char *trig = (g->super_trigger >= 0 && g->super_trigger <= 2) ? triggers[g->super_trigger] : "any";
+    printf("{\"active\":%s,"
+           "\"super_enabled\":%s,\"super_require_clear\":%s,"
+           "\"super_ring_cost\":%d,\"super_ring_drain\":%d,"
+           "\"super_speed_mult\":%d,\"super_jump_mult\":%d,"
+           "\"super_allow_bosses\":%s,\"super_invincible\":%s,"
+           "\"super_trigger\":\"%s\","
+           "\"air_boost\":%s,\"homing_rush\":%s,\"stomp\":%s,"
+           "\"special_stage_retry\":%s,"
+           "\"phys_top_mult\":%d,\"phys_accel_mult\":%d,\"phys_jump_mult\":%d}\n",
+           g->active ? "true" : "false",
+           g->super_enabled ? "true" : "false", g->super_require_clear ? "true" : "false",
+           g->super_ring_cost, g->super_ring_drain,
+           g->super_speed_mult, g->super_jump_mult,
+           g->super_allow_bosses ? "true" : "false", g->super_invincible ? "true" : "false",
+           trig,
+           g->air_boost ? "true" : "false", g->homing_rush ? "true" : "false", g->stomp ? "true" : "false",
+           g->special_stage_retry ? "true" : "false",
+           g->phys_top_mult, g->phys_accel_mult, g->phys_jump_mult);
 }
 
 static int toggle(const char *root, const char *id, int enable, char *err, size_t cap) {
@@ -83,7 +108,7 @@ int main(int argc, char **argv) {
         rc = sr_mods_set_order(root, (const char *const *)(argv + i), (size_t)n, err, sizeof(err));
     } else if ((!strcmp(cmd, "enable") || !strcmp(cmd, "disable")) && n == 1) {
         rc = toggle(root, argv[i], !strcmp(cmd, "enable"), err, sizeof(err));
-    } else if (((!strcmp(cmd, "list") || !strcmp(cmd, "list-json")) && !n) ||
+    } else if (((!strcmp(cmd, "list") || !strcmp(cmd, "list-json") || !strcmp(cmd, "gameplay")) && !n) ||
                (!strcmp(cmd, "resolve") && n == 1)) {
         SrMods *mods = sr_mods_open(root, err, sizeof(err));
         if (mods && n) {
@@ -92,6 +117,9 @@ int main(int argc, char **argv) {
             else snprintf(err, sizeof(err), "No override");
         } else if (mods && !strcmp(cmd, "list-json")) {
             print_catalog(mods);
+            rc = 0;
+        } else if (mods && !strcmp(cmd, "gameplay")) {
+            print_gameplay(mods);
             rc = 0;
         } else if (mods) {
             for (size_t j = 0; j < sr_mods_count(mods); j++) {
@@ -105,7 +133,7 @@ int main(int argc, char **argv) {
         }
         sr_mods_close(mods);
     } else {
-        puts("srdc_mod_cli [--mods DIR] list | list-json | install ZIP_OR_FOLDER | remove ID | enable ID | disable ID\n"
+        puts("srdc_mod_cli [--mods DIR] list | list-json | gameplay | install ZIP_OR_FOLDER | remove ID | enable ID | disable ID\n"
              "                         order [ID ...] (replace enabled list, highest first) | resolve /cd/PATH");
         return strcmp(cmd, "--help") && strcmp(cmd, "-h") ? 2 : 0;
     }

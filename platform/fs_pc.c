@@ -43,9 +43,20 @@ void platform_fs_mount_mods(const char *root, int trace) {
         if (m->error[0]) {
             SRPC_LOGE("mods: skipped %s %s: %s", m->folder, m->id, m->error);
         } else if (m->enabled) {
-            SRPC_LOGI("mods: %s (%d files, %d shadowed)", m->id, m->files, m->shadowed);
+            SRPC_LOGI("mods: %s (%d files, %d shadowed%s)", m->id, m->files, m->shadowed,
+                      m->has_gameplay ? ", gameplay" : "");
         }
     }
+    const SrModGameplay *g = sr_mods_gameplay(s_mods);
+    if (g->active) {
+        SRPC_LOGI("mods: gameplay active (super=%d air_boost=%d homing_rush=%d stomp=%d ss_retry=%d phys=%d/%d/%d)",
+                  g->super_enabled, g->air_boost, g->homing_rush, g->stomp, g->special_stage_retry,
+                  g->phys_top_mult, g->phys_accel_mult, g->phys_jump_mult);
+    }
+}
+
+const SrModGameplay *platform_mods_gameplay(void) {
+    return sr_mods_gameplay(s_mods);
 }
 
 void platform_fs_init(const char *data_dir) {

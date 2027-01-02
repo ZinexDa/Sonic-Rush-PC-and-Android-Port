@@ -9,6 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "sp_internal.h"
+#include "../player/dcp_mod.h"
+
+extern void sp_request_retry(void);
 
 SpHud *gSpecialStageHud;
 SpRes *data_ov001_0231f5c4;
@@ -622,10 +625,26 @@ static void SpecialStageHud_UpdateGoal(void) {
 
 static void SpecialStageHud_UpdateFail(void) {
     SpHud *g = gSpecialStageHud;
+    int retry_on = g_dcp_mod.active && g_dcp_mod.special_stage_retry;
+    int fade_start = retry_on ? 235 : 0xb4;
+    int exit_frame = retry_on ? 260 : 200;
     s16 b;
     g->unkBD0++;
-    if (g->unkBD0 >= 0xb4) {
-        b = (s16)(g->unkBD0 - 0xb4);
+    if (retry_on && g->unkBD0 >= 0x48) {
+        if ((gPad[2] & 0x0009) || g_sp_pad.begin) {
+            g->unkBD0 = -1;
+            Sound_PlaySeqArc_SS(0x10, 0x14);
+            sp_request_retry();
+            return;
+        }
+        if (gPad[2] & 0x0002) {
+            g->unkBD0 = -1;
+            SpecialStage_RequestExit(0);
+            return;
+        }
+    }
+    if (g->unkBD0 >= fade_start) {
+        b = (s16)(g->unkBD0 - fade_start);
         if (b > 0x10)
             b = 0x10;
         gSpDisplayMain.bright = b;
@@ -633,15 +652,12 @@ static void SpecialStageHud_UpdateFail(void) {
     }
     if (g->unkBD0 <= 0x3c)
         SpecialStageMap_SetScrollSpeed((s32)(12288.0f * (1.0f - g->unkBD0 / 60.0f)));
-    switch (g->unkBD0) {
-    case 1:
+    if (g->unkBD0 == 1) {
         SpecialStagePlayer_Action_Fail(SpecialStage_GetPlayer());
         g->unkBBC = 0;
-        return;
-    case 200:
+    } else if (g->unkBD0 == exit_frame) {
         g->unkBD0 = -1;
         SpecialStage_RequestExit(0);
-        return;
     }
 }
 

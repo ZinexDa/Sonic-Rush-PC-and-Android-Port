@@ -4,6 +4,7 @@
  * src/game/Player/; side effects (sound, effects, HUD) go through g_dcp_hooks.
  */
 #include "dcp_player.h"
+#include "dcp_mod.h"
 
 #define H g_dcp_hooks
 #define W g_dcp_world
@@ -473,10 +474,34 @@ void dcp_update_boost(DcPlayer *w) {
         w->vs_attack = 1;   /* Player_SendNetState: the rival's console reacts (vs.c) */
         w->hitstop = 0x44;
     }
-    if ((w->pressed & 0xc00) && (w->state != dcp_state_in_air || !(w->pf & 2)) && W.zone < 9 && W.act < 2 &&
-        !(w->pf & 0x100000) && !(w->move_flags & 0x10) && w->boost_cool == 0 && !(w->pf & 0x400) &&
-        w->tension >= 0x50 && !(w->pf & 0x80))
-        dcp_start_boost(w);
+    {
+        int mod_air_ok = g_dcp_mod.active && w->pid == 0 &&
+                         (g_dcp_mod.air_boost || g_dcp_mod_state.super_active);
+        int act_ok = (W.zone < 9 && W.act < 2) ||
+                     (g_dcp_mod_state.super_active && g_dcp_mod.super_allow_bosses);
+        int air = (w->move_flags & 0x10) != 0;
+        int air_allowed = !air || (mod_air_ok && (g_dcp_mod_state.super_active || !g_dcp_mod_state.air_boost_used));
+        if ((w->pressed & 0xc00) && (w->state != dcp_state_in_air || !(w->pf & 2)) && act_ok &&
+            !(w->pf & 0x100000) && air_allowed && w->boost_cool == 0 && !(w->pf & 0x400) &&
+            w->tension >= 0x50 && !(w->pf & 0x80)) {
+            dcp_start_boost(w);
+            if (air && mod_air_ok) {
+                g_dcp_mod_state.air_boost_used = 1;
+                g_dcp_mod_state.stomping = 0;
+                if (g_dcp_mod_state.super_active) {
+                    if (w->held & DCP_KEY_UP)
+                        w->vel_y = -(w->boost_top >> 1);
+                    else if (w->held & DCP_KEY_DOWN)
+                        w->vel_y = (w->boost_top >> 1);
+                    else if (w->vel_y > 0)
+                        w->vel_y >>= 2;
+                } else {
+                    if (w->vel_y > 0)
+                        w->vel_y >>= 2;
+                }
+            }
+        }
+    }
     if (((w->gimmick == NULL || (w->pf2 & 8)) && (w->move_flags & 1) && !(w->move_flags & 0x2000) &&
          !(w->move_flags & 0x8000) && (w->anim <= 0x24 || w->anim >= 0x30)) ||
         w->tension == 0) {
@@ -649,6 +674,8 @@ void dcp_act_fall(DcPlayer *w) {
 /* Player_Action_LandOnGround */
 void dcp_act_land(DcPlayer *w, u8 ang) {
     s32 a, b, i, c, v;
+    if (w->pid == 0)
+        g_dcp_mod_state.stomping = 0;
     dcp_player_load_physics(w);
     w->trick_obj = NULL;
     w->pf &= ~0xc000;
@@ -717,6 +744,8 @@ void dcp_act_airdash(DcPlayer *w) {
 void dcp_act_homing(DcPlayer *w) {
     s32 dx, dy, d;
     u16 ang;
+    if (w->pid == 0)
+        g_dcp_mod_state.stomping = 0;
     if (w->homing == NULL) {
         dcp_act_airdash(w);
         return;
@@ -746,6 +775,8 @@ void dcp_act_homing(DcPlayer *w) {
 void dcp_act_hover(DcPlayer *w) {
     if (w->hover_timer == 0)
         return;
+    if (w->pid == 0)
+        g_dcp_mod_state.stomping = 0;
     w->disp_flags |= 0x400;
     dcp_set_anim(w, 0x34);
     w->disp_flags |= 4;
@@ -1109,6 +1140,8 @@ void dcp_state_warp(DcPlayer *w) {
 void dcp_act_die(DcPlayer *w) {
     if (w->pf & 0x400)
         return;
+    if (w->pid == 0)
+        g_dcp_mod_state.stomping = 0;
     dcp_player_init_state(w);
     dcp_set_anim(w, 0x11);
     w->tension_max = 0;
@@ -1146,6 +1179,8 @@ void dcp_on_hurt(DcPlayer *w, u32 hit_flags) {
         return;
     if (w->hitstop & 0xf)
         return;
+    if (w->pid == 0)
+        g_dcp_mod_state.stomping = 0;
     v = (w->move_flags & 0x8000) ? w->vel_x : w->gnd_vel;
     if (hit_flags & 0x40)
         sfx(w, DCP_CH_VOICE, 0x43);
@@ -1477,6 +1512,22 @@ void dcp_state_spindash(DcPlayer *w) {
 
 void dcp_state_in_air(DcPlayer *w) {
     s16 v = w->vel_y;
+    if (g_dcp_mod.active && w->pid == 0 && g_dcp_mod_state.stomping) {
+        w->vel_x = 0;
+        w->gnd_vel = 0;
+        if (w->vel_y < 0x880)
+            w->vel_y = 0x880;
+        atkdef(w, 1, 0x13, 0);
+        if (w->move_flags & 1) {
+            g_dcp_mod_state.stomping = 0;
+            shake(4);
+            fx(w, DCP_FX_BOOST_BURST, 0, 0);
+            dcp_act_land(w, 0);
+            w->act_idle(w);
+            return;
+        }
+        return;
+    }
     if (w->pf2 & 0x1000) {
         v = w->vel_z;
         if (w->rot2 > 0x80)
@@ -1610,10 +1661,29 @@ void dcp_state_in_air(DcPlayer *w) {
             return;
         dcp_act_trick_combo(w);
     } else {
+        if (g_dcp_mod.active && w->pid == 0 && g_dcp_mod.stomp &&
+            (w->held & DCP_KEY_DOWN) && (w->pressed & DCP_KEY_JUMP) &&
+            !g_dcp_mod_state.stomping) {
+            g_dcp_mod_state.stomping = 1;
+            dcp_stop_boost(w);
+            dcp_set_anim(w, 0x30);
+            w->disp_flags |= 4;
+            w->vel_x = 0;
+            w->gnd_vel = 0;
+            w->vel_y = 0x880;
+            atkdef(w, 1, 0x13, 0);
+            sfx(w, DCP_CH_VOICE, 7);
+            return;
+        }
         if (w->anim >= 0x18 && w->anim != 0x30)
             return;
-        if (!(w->pressed & 0x100))
-            return;
+        if (g_dcp_mod.active && w->pid == 0 && g_dcp_mod.homing_rush) {
+            if (!(w->pressed & (DCP_KEY_R | DCP_KEY_JUMP)))
+                return;
+        } else {
+            if (!(w->pressed & DCP_KEY_R))
+                return;
+        }
         if (w->act_air == NULL)
             return;
         if (!(w->pf2 & 0x1000))

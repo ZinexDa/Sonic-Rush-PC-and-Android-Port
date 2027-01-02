@@ -105,8 +105,8 @@ int sr_mods_install(const char *root, const char *source, char id[64], char *err
     PackageRoot pkg = { .parent = type == 1 ? stage : source };
     const char *dir = package_root(&pkg);
     SrModInfo info = {0};
-    if (!dir || mod_read_info(dir, &info)) {
-        mod_error(err, cap, "%s", dir ? info.error : "Expected one mod with mod.ini and disc/");
+    if (!dir || mod_read_info(dir, &info, NULL)) {
+        mod_error(err, cap, "%s", dir ? info.error : "Expected one mod with mod.ini (and disc/ for Format 1)");
         goto done;
     }
     for (size_t i = 0; i < mods->count; i++) {

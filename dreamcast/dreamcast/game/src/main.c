@@ -9,6 +9,11 @@
 #include "../engine/level.h"
 #include "../engine/audio.h"
 #include "../player/dcp_player.h"
+#include "../player/dcp_mod.h"
+#ifdef SRDC_PLATFORM_PREFIX_H
+#include "../../../../platform/mods/mods.h"
+extern const SrModGameplay *platform_mods_gameplay(void);
+#endif
 #include "../model/model.h"
 #include "../player/dcp_model.h"
 #include "../objects/objects.h"
@@ -238,6 +243,7 @@ static void spawn_player(Level *lv)
     }
     rlvl_bind(&g_map, lv->data);
     dcp_bind_map(&g_map);
+    g_dcp_mod_state.game_cleared = (gSaveData.unk8 & 0x1000) != 0;
     memset(&g_player, 0, sizeof(g_player));
     dcp_player_create(&g_player, g_chara, 0, sx, sy);
     if(!g_ss.active) {
@@ -333,6 +339,7 @@ static void boss_stage_restart(Level *lv)
     g_dcp_world.check_y = sy;
     g_obj_stage.check_x = sx;
     g_obj_stage.check_y = sy;
+    g_dcp_mod_state.game_cleared = (gSaveData.unk8 & 0x1000) != 0;
     memset(&g_player, 0, sizeof(g_player));
     dcp_player_create(&g_player, g_chara, 0, sx, sy);
     ui_titlecard_sync_player(&g_player);
@@ -653,7 +660,10 @@ static CsNext cs_finish(void)
         }
         if(r->set_sonic_progress >= 0) SaveData_SetSonicProgress((uint16_t)r->set_sonic_progress);
         if(r->set_blaze_progress >= 0) SaveData_SetBlazeProgress((uint16_t)r->set_blaze_progress);
-        if(r->game_cleared) SaveData_SetGameCleared();
+        if(r->game_cleared) {
+            SaveData_SetGameCleared();
+            g_dcp_mod_state.game_cleared = (gSaveData.unk8 & 0x1000) != 0;
+        }
         if(r->progress >= 0 || r->set_save_flags || r->set_sonic_progress >= 0 || r->set_blaze_progress >= 0 || r->game_cleared)
             SaveData_Commit();
     }
@@ -903,9 +913,10 @@ static void run_special_stage(Level *lv, int stage)
 {
     InputState in = {0};
     SpecialResult res;
-    int r;
+    int r, retry_ss, bracket_open;
     g_special_pending = 0;
     audio_load_begin();
+    bracket_open = 1;
     g_ss.rings = g_player.rings; g_ss.rings_total = g_player.rings_total; g_ss.tension = g_player.tension;
     g_ss.shield = g_player.pf & 0x30000000; g_ss.water = g_player.pf2 & 0x8000;
     g_ss.x = g_player.x >> 8; g_ss.y = (g_player.y >> 8) + (g_player.grav_rot != 0 ? -0x118 : 0x118);   /* Player_Destructor: unk5 = gravity flipped */
@@ -920,37 +931,47 @@ static void run_special_stage(Level *lv, int stage)
     level_free(lv);
     special_set_path("/cd/special");
     special_set_language(1);
-    special_set_emerald_flags(g_emeralds);
-    printf("special: vram free before %lu\n", (unsigned long)render_vram_free());
-    loading_begin();
-    r = special_init(g_dcp_world.zone, 0);
-    loading_end();
-    audio_load_end();
-    printf("special stage %d: init %d\n", g_dcp_world.zone, r);
-    if(r == 0) {
-        char sn[24];
-        snprintf(sn, sizeof(sn), "special %d %s", g_dcp_world.zone, g_chara ? "blaze" : "sonic");
-        frameprof_scene(sn, 1);
-        save_lcd_show(-1, g_chara ? SAVE_LCD_BLAZE : SAVE_LCD_SONIC);
-        for(;;) {
-            input_poll(&in);
-            sweep_input(&in);
-            r = special_run_frame(&in);
-            FRAME_BEGIN(); special_draw(); render_end_frame();
-            sound_update(); audio_update();
-            if(r) break;
+    do {
+        retry_ss = 0;
+        special_set_emerald_flags(g_emeralds);
+        printf("special: vram free before %lu\n", (unsigned long)render_vram_free());
+        loading_begin();
+        r = special_init(g_dcp_world.zone, 0);
+        loading_end();
+        audio_load_end();
+        bracket_open = 0;
+        printf("special stage %d: init %d\n", g_dcp_world.zone, r);
+        if(r == 0) {
+            char sn[24];
+            snprintf(sn, sizeof(sn), "special %d %s", g_dcp_world.zone, g_chara ? "blaze" : "sonic");
+            frameprof_scene(sn, 1);
+            save_lcd_show(-1, g_chara ? SAVE_LCD_BLAZE : SAVE_LCD_SONIC);
+            for(;;) {
+                input_poll(&in);
+                sweep_input(&in);
+                r = special_run_frame(&in);
+                FRAME_BEGIN(); special_draw(); render_end_frame();
+                sound_update(); audio_update();
+                if(r) break;
+            }
+            audio_load_begin();   /* the retry or act reload: fade the special-stage music out */
+            bracket_open = 1;
+            if(r == 3) {
+                retry_ss = 1;
+                printf("special stage retry\n");
+            } else {
+                special_result(&res);
+                g_emeralds = res.emerald_flags;   /* SpecialStage_Shutdown: unk28 |= 1 << stage when cleared */
+                printf("special stage result %d, emeralds %02x\n", r, g_emeralds);
+            }
+            special_shutdown();
+            printf("special: vram free after %lu\n", (unsigned long)render_vram_free());
         }
-        audio_load_begin();   /* the act reload: fade the special-stage music out */
-        special_result(&res);
-        g_emeralds = res.emerald_flags;   /* SpecialStage_Shutdown: unk28 |= 1 << stage when cleared */
-        printf("special stage result %d, emeralds %02x\n", r, g_emeralds);
-        special_shutdown();
-        printf("special: vram free after %lu\n", (unsigned long)render_vram_free());
-    }
+    } while (retry_ss);
     /* StageEntry_StartFromSpecialStage: the act again, title card, saved state */
     g_ss.active = 1;
     if(load_stage(lv, stage) == 0) spawn_player(lv);
-    if(r != 0) audio_load_end();   /* the init failed: no frame-loop bracket was opened */
+    if(bracket_open) audio_load_end();
 }
 
 /* MENU_REQ_STAGE -> index into k_stages (story table), -1 if the stage is not in the port */
@@ -1582,6 +1603,31 @@ int main(int argc, char **argv)
         };
         pvr_init(&params);
     }
+#ifdef SRDC_PLATFORM_PREFIX_H
+    {
+        const SrModGameplay *gm = platform_mods_gameplay();
+        memset(&g_dcp_mod, 0, sizeof(g_dcp_mod));
+        if(gm && gm->active) {
+            g_dcp_mod.active = gm->active;
+            g_dcp_mod.super_enabled = gm->super_enabled;
+            g_dcp_mod.super_require_clear = gm->super_require_clear;
+            g_dcp_mod.super_ring_cost = gm->super_ring_cost;
+            g_dcp_mod.super_ring_drain = gm->super_ring_drain;
+            g_dcp_mod.super_speed_mult = gm->super_speed_mult;
+            g_dcp_mod.super_jump_mult = gm->super_jump_mult;
+            g_dcp_mod.super_allow_bosses = gm->super_allow_bosses;
+            g_dcp_mod.super_invincible = gm->super_invincible;
+            g_dcp_mod.super_trigger = gm->super_trigger;
+            g_dcp_mod.air_boost = gm->air_boost;
+            g_dcp_mod.homing_rush = gm->homing_rush;
+            g_dcp_mod.stomp = gm->stomp;
+            g_dcp_mod.special_stage_retry = gm->special_stage_retry;
+            g_dcp_mod.phys_top_mult = gm->phys_top_mult;
+            g_dcp_mod.phys_accel_mult = gm->phys_accel_mult;
+            g_dcp_mod.phys_jump_mult = gm->phys_jump_mult;
+        }
+    }
+#endif
     audio_init();
     sound_init();
     sound_hooks_install();

@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "sp_internal.h"
+#include "../player/dcp_mod.h"
 
 SpWork *gSpecialStageWork;
 SpData *gSpecialStageData;
@@ -24,6 +25,10 @@ int g_sp_fog = -1;
 int g_sp_verbose;
 #define SPT(m) do { if (g_sp_verbose) printf("special: %s\n", m); } while (0)               /* PlayDraw fog density (0..127), -1 off */
 static int s_paused, s_result, s_active, s_force_quota;
+void sp_request_retry(void) {
+    s_paused = 0;
+    s_result = 3;
+}
 void special_debug_force_quota(int on) { s_force_quota = on; }
 static SpecialResult s_res;
 extern int g_sp_layer_main[4], g_sp_layer_sub[4];
@@ -537,6 +542,10 @@ int special_run_frame(const InputState *in) {
         if (gPad[2] & 9) {            /* START / A: continue */
             s_paused = 0;
             Sound_PlaySeqArc_SS(0x10, 0x14);
+        } else if (g_dcp_mod.active && g_dcp_mod.special_stage_retry && (gPad[2] & 0x0c00)) {
+            Sound_PlaySeqArc_SS(0x10, 0x14);
+            sp_request_retry();
+            return 3;
         } else if ((gPad[2] & 2) && (g->unk8 & (1u << g->unk4))) {
             s_paused = 0;             /* B: GO BACK -> SpecialStage_RequestExit(0) */
             SpecialStage_RequestExit(0);
@@ -556,6 +565,8 @@ int special_run_frame(const InputState *in) {
         SpecialStage_State_Exit();
         return s_result;
     }
+    if (s_result)
+        return s_result;
     if (s_paused)   /* START this frame: the last frame's draw commands stay (the frozen frame) */
         return 0;
     sp_draw_reset();

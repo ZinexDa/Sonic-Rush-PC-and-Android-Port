@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "mods/mods.h"
 
 void diagnostics_open(void);
 void diagnostics_write(const char *format, ...) __attribute__((format(printf, 1, 2)));
@@ -13,6 +14,7 @@ void diagnostics_close(void);
 /* Virtual /cd/ filesystem backed by host directory (PC / Android) */
 void platform_fs_init(const char *data_dir);
 void platform_fs_mount_mods(const char *root, int trace);
+const SrModGameplay *platform_mods_gameplay(void);
 const char *platform_fs_data_dir(void);
 int platform_fs_resolve(const char *path, char *out, size_t out_sz);
 

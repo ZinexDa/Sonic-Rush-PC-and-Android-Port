@@ -5,6 +5,7 @@
  * See dcp_model.h and docs/dreamcast/translation/PLAYER.md section 8.
  */
 #include "dcp_model.h"
+#include "dcp_mod.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -559,13 +560,17 @@ void dcp_model_titlecard_view(const DcPlayer *p, const s32 eye[3], const s32 at[
 /* ------------------------------------------------------ Player_Draw */
 int dcp_model_afterimage(const DcPlayer *p, s32 *x, s32 *y, s32 *z) {
     s32 dx, dy;
-    if (!(p->air_lock != 0 || ((p->state == dcp_state_homing || (p->pf & 0x100)) && !(p->pf & 0x80))))
+    int super = dcp_mod_is_super(p);
+    if (!super && !(p->air_lock != 0 || ((p->state == dcp_state_homing || (p->pf & 0x100)) && !(p->pf & 0x80))))
         return 0;
     /* gGameState.unk24 & 1 (frame skip) is never set in this port: the previous position @0x1C */
     dx = p->x - p->px;
     dy = p->y - p->py;
-    if ((dx < 0 ? -dx : dx) < 0x200 && (dy < 0 ? -dy : dy) < 0x200)
-        return 0;
+    {
+        s32 thr = super ? 0x100 : 0x200;
+        if ((dx < 0 ? -dx : dx) < thr && (dy < 0 ? -dy : dy) < thr)
+            return 0;
+    }
     *x = p->px;
     *y = p->py;
     *z = p->pz;
@@ -585,6 +590,22 @@ void dcp_model_palette_shift(const DcPlayer *p, int out[3]) {
     out[0] = out[1] = out[2] = 0;
     if (p->pf & 0x1000000)
         return;
+    if (dcp_mod_is_super(p)) {
+        int pulse = (v & 0x20) ? (int)(v & 0x1f) : (int)(0x1f - (v & 0x1f));
+        if (p->chara == 1) {
+            out[0] = 28 + (pulse >> 3);
+            out[1] = 8 + (pulse >> 1);
+            out[2] = -20 + (pulse >> 3);
+        } else {
+            out[0] = 24 + (pulse >> 2);
+            out[1] = 20 + (pulse >> 2);
+            out[2] = -18 + (pulse >> 3);
+        }
+        if (out[0] > 31) out[0] = 31;
+        if (out[1] > 31) out[1] = 31;
+        if (out[2] < -31) out[2] = -31;
+        return;
+    }
     if (p->tension_max != 0) {
         if (v & 0x40)
             a = (v >> 1) & 0x1f;

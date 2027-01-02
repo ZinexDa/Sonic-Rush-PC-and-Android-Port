@@ -138,10 +138,126 @@ class ModManager(unittest.TestCase):
         files = package("test", b"x")
         files["mod.ini"] = '\ufeff[Mod]\r\nId=test\r\nName=Кольца "1" 💫\r\n'.encode()
         self.cli("install", folder(self.base / "original", files))
-        self.assertEqual(json.loads(self.cli("list-json"))[0]["name"], 'Кольца "1" 💫')
-        files["mod.ini"] = b"[Mod]\nFormat=2\nId=other\n"
+        info = json.loads(self.cli("list-json"))[0]
+        self.assertEqual(info["name"], 'Кольца "1" 💫')
+        self.assertEqual((info["format"], info["gameplay"]), (1, False))
+        files["mod.ini"] = b"[Mod]\nFormat=99\nId=other\n"
         self.cli("install", folder(self.base / "unknown", files), ok=False)
         self.assertEqual(len(json.loads(self.cli("list-json"))), 1)
+
+    def test_format2_gameplay_mods(self):
+        # Empty mods dir returns inactive defaults.
+        defaults = json.loads(self.cli("gameplay"))
+        self.assertFalse(defaults["active"])
+        self.assertFalse(defaults["super_enabled"])
+        self.assertTrue(defaults["super_require_clear"])
+        self.assertEqual(defaults["super_ring_cost"], 50)
+        self.assertEqual(defaults["super_ring_drain"], 60)
+        self.assertEqual(defaults["super_speed_mult"], 135)
+        self.assertEqual(defaults["super_jump_mult"], 115)
+        self.assertTrue(defaults["super_allow_bosses"])
+        self.assertTrue(defaults["super_invincible"])
+        self.assertEqual(defaults["super_trigger"], "any")
+        self.assertEqual((defaults["phys_top_mult"], defaults["phys_accel_mult"], defaults["phys_jump_mult"]),
+                         (100, 100, 100))
+
+        # Format 2 gameplay-only mod (no disc/ directory) with mixed case.
+        super_mod = folder(self.base / "gp_super", {
+            "mod.ini": (
+                b"[mod]\nformat=2\nid=super_pack\nname=Super Pack\n"
+                b"[superform]\nenabled=TRUE\nringcost=35\nringdrainframes=90\n"
+                b"trigger=LR\nrequireclear=0\n"
+                b"[moveset]\nairboost=1\n"
+                b"[physics]\ntopspeedmult=120\n"
+            ),
+        })
+        self.cli("install", super_mod)
+        self.cli("enable", "super_pack")
+        entry = json.loads(self.cli("list-json"))[0]
+        self.assertEqual((entry["id"], entry["format"], entry["gameplay"], entry["files"]),
+                         ("super_pack", 2, True, 0))
+        gp = json.loads(self.cli("gameplay"))
+        self.assertTrue(gp["active"])
+        self.assertTrue(gp["super_enabled"])
+        self.assertFalse(gp["super_require_clear"])
+        self.assertEqual((gp["super_ring_cost"], gp["super_ring_drain"], gp["super_trigger"]), (35, 90, "lr"))
+        self.assertTrue(gp["air_boost"])
+        self.assertEqual(gp["phys_top_mult"], 120)
+
+        # Higher-priority Format 2 mod overrides overlapping keys; Format=2 placed after [QoL].
+        override_mod = folder(self.base / "gp_override", {
+            "mod.ini": (
+                b"[QoL]\nSpecialStageRetry=true\n"
+                b"[SuperForm]\nRingCost=25\nTrigger=select\n"
+                b"[Moveset]\nStomp=true\n"
+                b"[Mod]\nId=tweak_pack\nFormat=2\n"
+            ),
+        })
+        self.cli("install", override_mod)
+        self.cli("order", "tweak_pack", "super_pack")
+        merged = json.loads(self.cli("gameplay"))
+        self.assertTrue(merged["active"])
+        self.assertTrue(merged["super_enabled"])          # from super_pack
+        self.assertFalse(merged["super_require_clear"])   # from super_pack
+        self.assertEqual(merged["super_ring_cost"], 25)   # overridden by tweak_pack
+        self.assertEqual(merged["super_ring_drain"], 90)  # from super_pack
+        self.assertEqual(merged["super_trigger"], "select")  # overridden by tweak_pack
+        self.assertTrue(merged["air_boost"])              # from super_pack
+        self.assertTrue(merged["stomp"])                  # from tweak_pack
+        self.assertFalse(merged["homing_rush"])           # default
+        self.assertTrue(merged["special_stage_retry"])    # from tweak_pack
+        self.assertEqual(merged["phys_top_mult"], 120)    # from super_pack
+
+        # Reversing order flips conflicting fields back to super_pack.
+        self.cli("order", "super_pack", "tweak_pack")
+        flipped = json.loads(self.cli("gameplay"))
+        self.assertEqual((flipped["super_ring_cost"], flipped["super_trigger"]), (35, "lr"))
+        self.assertTrue(flipped["special_stage_retry"])
+        self.assertTrue(flipped["stomp"])
+
+        # Higher-priority explicit disable overrides super_enabled and leaves active=false if alone.
+        disable_mod = folder(self.base / "gp_disable", {
+            "mod.ini": b"[Mod]\nFormat=2\nId=no_super\n[SuperForm]\nEnabled=false\n",
+            "disc/ui/example.bin": b"override",
+        })
+        self.cli("install", disable_mod)
+        self.cli("order", "no_super", "super_pack")
+        disabled_gp = json.loads(self.cli("gameplay"))
+        self.assertFalse(disabled_gp["super_enabled"])
+        self.assertTrue(disabled_gp["air_boost"])
+        self.assertTrue(disabled_gp["active"])
+
+        # Reject invalid Format 1/2 packages.
+        bad_cases = {
+            "fmt1_gameplay": b"[Mod]\nFormat=1\nId=bad\n[SuperForm]\nEnabled=true\n",
+            "omitted_fmt_gameplay": b"[Mod]\nId=bad\n[Moveset]\nStomp=true\n",
+            "fmt0": b"[Mod]\nFormat=0\nId=bad\n[SuperForm]\nEnabled=true\n",
+            "fmt3": b"[Mod]\nFormat=3\nId=bad\n[SuperForm]\nEnabled=true\n",
+            "unknown_section": b"[Mod]\nFormat=2\nId=bad\n[Audio]\nVolume=50\n",
+            "unknown_key": b"[Mod]\nFormat=2\nId=bad\n[Moveset]\nDoubleJump=true\n",
+            "repeated_key": b"[Mod]\nFormat=2\nId=bad\n[SuperForm]\nEnabled=true\nEnabled=false\n",
+            "bad_bool": b"[Mod]\nFormat=2\nId=bad\n[SuperForm]\nEnabled=yes\n",
+            "bad_trigger": b"[Mod]\nFormat=2\nId=bad\n[SuperForm]\nTrigger=start\n",
+            "ring_cost_low": b"[Mod]\nFormat=2\nId=bad\n[SuperForm]\nRingCost=0\n",
+            "ring_cost_high": b"[Mod]\nFormat=2\nId=bad\n[SuperForm]\nRingCost=1000\n",
+            "drain_low": b"[Mod]\nFormat=2\nId=bad\n[SuperForm]\nRingDrainFrames=14\n",
+            "speed_high": b"[Mod]\nFormat=2\nId=bad\n[SuperForm]\nSpeedMult=201\n",
+            "jump_high": b"[Mod]\nFormat=2\nId=bad\n[SuperForm]\nJumpMult=161\n",
+            "phys_low": b"[Mod]\nFormat=2\nId=bad\n[Physics]\nTopSpeedMult=49\n",
+            "phys_high": b"[Mod]\nFormat=2\nId=bad\n[Physics]\nAccelMult=201\n",
+            "int_junk": b"[Mod]\nFormat=2\nId=bad\n[Physics]\nJumpMult=100x\n",
+            "empty_inactive": b"[Mod]\nFormat=2\nId=bad\n[SuperForm]\nEnabled=false\n",
+            "empty_cost_only": b"[Mod]\nFormat=2\nId=bad\n[SuperForm]\nRingCost=40\n",
+        }
+        for name, ini in bad_cases.items():
+            with self.subTest(case=name):
+                self.cli("install", folder(self.base / f"bad_{name}", {"mod.ini": ini}), ok=False)
+
+        # Empty disc/ with no active gameplay rules must also be rejected.
+        empty_disc = self.base / "bad_empty_disc"
+        (empty_disc / "disc").mkdir(parents=True)
+        (empty_disc / "mod.ini").write_bytes(b"[Mod]\nFormat=2\nId=bad\n[Physics]\nTopSpeedMult=100\n")
+        self.cli("install", empty_disc, ok=False)
 
     def test_reject_bad_archives_without_partial_installs(self):
         archive = self.base / "package.zip"
